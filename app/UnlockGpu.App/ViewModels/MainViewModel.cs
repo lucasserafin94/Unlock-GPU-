@@ -58,7 +58,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Startup = new StartupViewModel(localizer, services.Startup, services.Profiles, services.Settings, Banner);
         Drift = new DriftViewModel(localizer, services.Profiles, services.Settings, services.UiState,
             name => Profiles.ApplyByNameAsync(name), Profiles.ResetToDefaultsAsync);
-        Settings = new SettingsViewModel(localizer, services.Settings, theme, services.Monitor, Startup);
+        Update = new UpdateViewModel(localizer, services.Updates, services.Settings, Banner, services.Log);
+        Settings = new SettingsViewModel(localizer, services.Settings, theme, services.Monitor, Startup, Update);
         _tabs = [Monitor, Tuning, AutoTune, Sessions, Profiles, Oem, Settings];
 
         VersionText = "v" + AppVersion();
@@ -94,6 +95,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public SettingsViewModel Settings { get; }
     /// <summary>Start with Windows card (shown in the Settings tab).</summary>
     public StartupViewModel Startup { get; }
+    /// <summary>Updates card and background check (shown in the Settings tab).</summary>
+    public UpdateViewModel Update { get; }
 
     /// <summary>"v4.0.0".</summary>
     public string VersionText { get; }
@@ -123,6 +126,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         UpdateHeader();
         if (available) await Tuning.InitializeAsync().ConfigureAwait(true);
         await Startup.InitializeAsync().ConfigureAwait(true);
+        Update.Start();
         await Oem.RefreshCommand.ExecuteAsync().ConfigureAwait(true);
     }
 
@@ -243,6 +247,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         foreach (var tab in _tabs) tab.OnLanguageChanged();
         Drift.OnLanguageChanged();
+        Update.OnLanguageChanged();
         UpdateHealth(_s.Stability.Current);
         UpdateHeader();
     }
@@ -313,6 +318,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _s.Stability.Changed -= OnHealthChanged;
         _s.Settings.Changed -= OnSettingsSaved;
         _l.Changed -= OnLanguageChanged;
+        Update.Dispose();
         Profiles.Applied -= OnHardwareChanged;
         Profiles.ProfilesChanged -= OnProfilesChanged;
         AutoTune.OffsetsChanged -= OnHardwareChanged;

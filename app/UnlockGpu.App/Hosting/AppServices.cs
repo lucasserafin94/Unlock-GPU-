@@ -4,6 +4,7 @@ using UnlockGpu.Core.Infrastructure;
 using UnlockGpu.Core.Nvml;
 using UnlockGpu.Core.Oem;
 using UnlockGpu.Core.Services;
+using UnlockGpu.Core.Update;
 
 namespace UnlockGpu.App.Hosting;
 
@@ -42,6 +43,7 @@ public sealed class AppServices : IDisposable
         _recorder = new SessionRecorder(paths, log);
         Stability = new StabilityMonitor(log, new WindowsSystemEventSource());
         Startup = new StartupService(log);
+        Updates = new UpdateService(paths, log);
         Backup = new BackupService(paths, settings, Profiles, Applier);
         Tuner = new AutoTuner(_gpu, Offsets, new D3D11Benchmark(log), new D3D11VramTester(log), log, WriteGate);
         _oem = UniwillOemPowerService.CreateDefault(log);
@@ -78,6 +80,8 @@ public sealed class AppServices : IDisposable
     public IStabilityMonitor Stability { get; }
     /// <summary>Start with Windows.</summary>
     public IStartupService Startup { get; }
+    /// <summary>Updates from GitHub Releases.</summary>
+    public IUpdateService Updates { get; }
     /// <summary>Backup ZIP.</summary>
     public IBackupService Backup { get; }
     /// <summary>Automatic tuner.</summary>

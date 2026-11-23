@@ -25,9 +25,11 @@ public sealed class SettingsViewModel : TabViewModel
     bool _syncing;
 
     /// <summary>Creates the tab.</summary>
-    public SettingsViewModel(Localizer localizer, ISettingsStore settings, ThemeManager theme, IGpuMonitor monitor, StartupViewModel startup) : base(localizer)
+    public SettingsViewModel(Localizer localizer, ISettingsStore settings, ThemeManager theme, IGpuMonitor monitor, StartupViewModel startup, UpdateViewModel update) : base(localizer)
     {
         ArgumentNullException.ThrowIfNull(startup);
+        ArgumentNullException.ThrowIfNull(update);
+        Update = update;
         Startup = startup;
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(theme);
@@ -44,6 +46,9 @@ public sealed class SettingsViewModel : TabViewModel
 
     /// <summary>Start with Windows card.</summary>
     public StartupViewModel Startup { get; }
+
+    /// <summary>Updates card.</summary>
+    public UpdateViewModel Update { get; }
 
     /// <summary>The 8 languages.</summary>
     public IReadOnlyList<LanguageOption> Languages { get; }
@@ -136,6 +141,7 @@ public sealed class SettingsViewModel : TabViewModel
         _syncing = false;
         OnPropertiesChanged(nameof(RefreshSeconds), nameof(GraphMinutes), nameof(MinimizeToTray), nameof(ReapplyAfterDriverReset), nameof(Accent));
         Startup.OnSettingsChanged();
+        Update.OnSettingsChanged();
     }
 
     void SetAccent(string? hex)

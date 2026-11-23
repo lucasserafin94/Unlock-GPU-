@@ -128,6 +128,35 @@
                 </StackPanel>
             </Border>
 
+            <!-- updates -->
+            <Border Style="{StaticResource Card}" DataContext="{Binding Update}">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{l:Tr ui.update.title}" Style="{StaticResource SectionTitle}" Margin="0"/>
+                            <TextBlock Style="{StaticResource Caption}">
+                                <Run Text="{l:Tr ui.update.current}"/><Run Text=" "/><Run Text="{Binding CurrentVersionText, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{l:Tr ui.update.checkNow}" Command="{Binding CheckCommand}" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock Text="{Binding Status}" Style="{StaticResource Note}" TextWrapping="Wrap"/>
+                    <ProgressBar Height="4" Margin="0,6,0,0" Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}"
+                                 Visibility="{Binding Busy, Converter={StaticResource BoolToVis}}"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVis}}">
+                        <Button Content="{Binding InstallText}" Command="{Binding InstallCommand}" Style="{StaticResource AccentButton}" Margin="0,0,8,0"/>
+                        <Button Content="{l:Tr ui.update.openPage}" Command="{Binding OpenPageCommand}"/>
+                    </StackPanel>
+                    <CheckBox Style="{StaticResource Switch}" Content="{l:Tr ui.update.autoCheck}" IsChecked="{Binding CheckForUpdates}" Margin="0,10,0,0"/>
+                    <CheckBox Style="{StaticResource Switch}" Content="{l:Tr ui.update.autoInstall}" IsChecked="{Binding AutoInstallUpdates}" Margin="0,10,0,0"/>
+                    <TextBlock Text="{l:Tr ui.update.note}" Style="{StaticResource Note}"/>
+                </StackPanel>
+            </Border>
+
             <!-- behaviour -->
             <Border Style="{StaticResource Card}">
                 <StackPanel>

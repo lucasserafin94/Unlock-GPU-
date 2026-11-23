@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
 using UnlockGpu.App.Hosting;
@@ -106,6 +106,7 @@ public partial class App : Application
             ProfileNames: vm.Profiles.ListNames));
         vm.PropertyChanged += OnShellPropertyChanged;
         vm.Banner.PropertyChanged += OnBannerChanged;
+        vm.Update.ExitRequested += OnUpdateExitRequested;
         _instance!.ActivationRequested += (_, _) => Dispatcher.BeginInvoke(ShowWindow);
 
         if (!options.Minimized) _window.Show();
@@ -124,6 +125,9 @@ public partial class App : Application
         var b = _vm.Banner;
         if (b.IsVisible) _tray?.Notify(b.Text, b.Kind);
     }
+
+    // O instalador da versao nova foi iniciado: fecha o app para ele poder substituir o exe (ele reabre o app depois).
+    void OnUpdateExitRequested(object? sender, EventArgs e) => ExitApp();
 
     void ShowWindow()
     {
@@ -154,6 +158,7 @@ public partial class App : Application
         {
             _vm.PropertyChanged -= OnShellPropertyChanged;
             _vm.Banner.PropertyChanged -= OnBannerChanged;
+            _vm.Update.ExitRequested -= OnUpdateExitRequested;
         }
         _tray?.Dispose();
         _vm?.Dispose();

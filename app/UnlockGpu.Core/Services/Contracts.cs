@@ -24,6 +24,8 @@ public sealed record AppSettings
     public bool StartInTray { get; init; } = true;          // iniciar escondido na bandeja e continuar rodando
     public bool ReapplyAfterDriverReset { get; init; } = true;
     public int GraphMinutes { get; init; } = 3;
+    public bool CheckForUpdates { get; init; } = true;       // procurar versao nova no GitHub ao abrir e a cada 12 h
+    public bool AutoInstallUpdates { get; init; }           // instalar sozinho quando achar (senao so avisa)
 }
 
 public interface ISettingsStore
