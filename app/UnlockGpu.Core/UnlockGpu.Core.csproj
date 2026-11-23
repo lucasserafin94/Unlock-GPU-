@@ -4,8 +4,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Kit romOverride (app/UnlockGpu.Core/Patch): patch de registro do driver para passar do teto da vBIOS;
-         compilado no Core e documentado em docs/AUDIT-CONCORRENCIA.md. -->
+    <!-- Kit romOverride (patch de registro do driver para passar do teto da vBIOS): fora do escopo do Unlock GPU, nunca compilado nem distribuido. -->
+    <Compile Remove="Patch\**" />
     <EmbeddedResource Include="i18n\*.json" LogicalName="i18n.%(Filename).json" />
   </ItemGroup>
 </Project>

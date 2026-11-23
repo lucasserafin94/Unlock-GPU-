@@ -5,7 +5,7 @@ namespace UnlockGpu.Core.Services;
 // ============================================================================================
 // Contratos entre o nucleo e a interface. Cada servico tem uma implementacao em Services/*.cs.
 // Regras de seguranca que valem para todos:
-//  * so APIs publicas (NVML / nvidia-smi); nada de registro do driver, vBIOS ou nvflash — exceto o kit Patch (romOverride), documentado em docs/AUDIT-CONCORRENCIA.md;
+//  * so APIs publicas (NVML / nvidia-smi); nada de registro do driver, vBIOS ou nvflash;
 //  * todo valor aplicado e lido de volta do hardware (ApplyResult);
 //  * faixas sempre vem do driver (nunca constantes fixas);
 //  * textos para o usuario sao CHAVES de traducao (Localizer), nunca texto pronto.

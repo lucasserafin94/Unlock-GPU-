@@ -63,12 +63,6 @@
   "svc.power.error.outOfRange": "Лимит мощности вне диапазона, разрешённого драйвером.",
   "svc.power.error.readBack": "Лимит мощности, считанный с GPU, отличается от запрошенного значения.",
   "svc.profile.error.invalidName": "Недопустимое имя профиля.",
-  "svc.rom.error.captureInvalid": "В файле захвата нет валидных записей romOverride.",
-  "svc.rom.error.keyOpen": "Не удалось открыть ключ класса драйвера GPU (запустите от имени администратора?).",
-  "svc.rom.error.maxMismatch": "Живой предел мощности после перезапуска отличается от записанного значения.",
-  "svc.rom.error.noGpu": "Устройство отображения NVIDIA не найдено.",
-  "svc.rom.error.readBack": "Записанный слот не совпал при повторном чтении.",
-  "svc.rom.error.restartFailed": "Перезапуск устройства не удался, и принудительный цикл тоже не помог.",
   "svc.startup.error.create": "Не удалось создать задачу автозапуска.",
   "svc.startup.error.delete": "Не удалось удалить задачу автозапуска.",
   "svc.startup.error.invalidName": "Это имя профиля нельзя использовать для запуска вместе с Windows.",
@@ -365,7 +359,6 @@
   "ui.oem.applyCtgp": "Включить смещение cTGP",
   "ui.oem.applyDb": "Включить Dynamic Boost",
   "ui.oem.applyTitle": "Изменить настройки прошивки",
-  "ui.tab.rom": "Набор vBIOS",
   "oem.applying": "Запись в прошивку ноутбука…",
   "oem.applied": "Применено: {requested}. Прочитано из прошивки: {state}."
 }

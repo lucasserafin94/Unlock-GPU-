@@ -72,9 +72,6 @@
                 <TabItem Header="{l:Tr ui.tab.oem}">
                     <v:OemView DataContext="{Binding Oem}"/>
                 </TabItem>
-                <TabItem Header="{l:Tr ui.tab.rom}">
-                    <v:RomView DataContext="{Binding Rom}"/>
-                </TabItem>
                 <TabItem Header="{l:Tr ui.tab.settings}">
                     <v:SettingsView DataContext="{Binding Settings}"/>
                 </TabItem>

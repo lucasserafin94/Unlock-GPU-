@@ -63,12 +63,6 @@
   "svc.power.error.outOfRange": "Limite di potenza fuori dall'intervallo consentito dal driver.",
   "svc.power.error.readBack": "Il limite di potenza riletto dalla GPU è diverso dal valore richiesto.",
   "svc.profile.error.invalidName": "Nome del profilo non valido.",
-  "svc.rom.error.captureInvalid": "Il file di cattura non contiene voci romOverride valide.",
-  "svc.rom.error.keyOpen": "Impossibile aprire la chiave di classe del driver della GPU (eseguire come amministratore?).",
-  "svc.rom.error.maxMismatch": "Il limite di potenza live dopo il riavvio differisce dal valore scritto.",
-  "svc.rom.error.noGpu": "Nessun dispositivo di visualizzazione NVIDIA trovato.",
-  "svc.rom.error.readBack": "Uno slot scritto non è stato riletto identico al valore scritto.",
-  "svc.rom.error.restartFailed": "Il riavvio del dispositivo è fallito e il ciclo forzato non ha aiutato.",
   "svc.startup.error.create": "Impossibile creare l'attività di avvio.",
   "svc.startup.error.delete": "Impossibile rimuovere l'attività di avvio.",
   "svc.startup.error.invalidName": "Questo nome di profilo non può essere usato per l'avvio con Windows.",
@@ -365,7 +359,6 @@
   "ui.oem.applyCtgp": "Attiva offset cTGP",
   "ui.oem.applyDb": "Attiva Dynamic Boost",
   "ui.oem.applyTitle": "Modifica impostazioni del firmware",
-  "ui.tab.rom": "Kit vBIOS",
   "oem.applying": "Scrittura nel firmware del portatile…",
   "oem.applied": "Applicato {requested}. Riletto dal firmware: {state}."
 }

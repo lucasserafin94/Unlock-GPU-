@@ -63,12 +63,6 @@
   "svc.power.error.outOfRange": "ドライバーが許可する範囲外の電力制限です。",
   "svc.power.error.readBack": "GPU から読み戻した電力制限が要求値と異なります。",
   "svc.profile.error.invalidName": "プロファイル名が無効です。",
-  "svc.rom.error.captureInvalid": "キャプチャファイルに有効な romOverride エントリがありません。",
-  "svc.rom.error.keyOpen": "GPU ドライバークラスキーを開けませんでした（管理者として実行してください）。",
-  "svc.rom.error.maxMismatch": "再起動後のライブ電力上限が書き込み値と異なります。",
-  "svc.rom.error.noGpu": "NVIDIA ディスプレイデバイスが見つかりません。",
-  "svc.rom.error.readBack": "書き込んだスロットが書き込み値と一致しません。",
-  "svc.rom.error.restartFailed": "デバイスの再起動に失敗し、ハードサイクルでも回復できませんでした。",
   "svc.startup.error.create": "スタートアップタスクを作成できませんでした。",
   "svc.startup.error.delete": "スタートアップタスクを削除できませんでした。",
   "svc.startup.error.invalidName": "このプロファイル名は Windows 起動時の開始には使用できません。",
@@ -365,7 +359,6 @@
   "ui.oem.applyCtgp": "cTGPオフセットを有効化",
   "ui.oem.applyDb": "Dynamic Boostを有効化",
   "ui.oem.applyTitle": "ファームウェア設定を変更",
-  "ui.tab.rom": "vBIOSキット",
   "oem.applying": "ノートPCのファームウェアに書き込み中…",
   "oem.applied": "{requested} を適用しました。ファームウェアから読み戻し：{state}。"
 }

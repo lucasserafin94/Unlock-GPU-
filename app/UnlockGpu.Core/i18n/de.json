@@ -63,12 +63,6 @@
   "svc.power.error.outOfRange": "Leistungslimit außerhalb des vom Treiber erlaubten Bereichs.",
   "svc.power.error.readBack": "Das von der GPU zurückgelesene Leistungslimit weicht vom angeforderten Wert ab.",
   "svc.profile.error.invalidName": "Ungültiger Profilname.",
-  "svc.rom.error.captureInvalid": "Die Captur-Datei enthält keine gültigen romOverride-Einträge.",
-  "svc.rom.error.keyOpen": "Der Klassen-Schlüssel des GPU-Treibers konnte nicht geöffnet werden (als Administrator ausführen?).",
-  "svc.rom.error.maxMismatch": "Das Live-Leistungslimit nach dem Neustart weicht vom geschriebenen Wert ab.",
-  "svc.rom.error.noGpu": "Kein NVIDIA-Grafikadapter gefunden.",
-  "svc.rom.error.readBack": "Ein geschriebener Slot wurde nicht identisch zurückgelesen.",
-  "svc.rom.error.restartFailed": "Der Geräte-Neustart ist fehlgeschlagen und der Zwangszyklus hat auch nicht geholfen.",
   "svc.startup.error.create": "Die Startaufgabe konnte nicht erstellt werden.",
   "svc.startup.error.delete": "Die Startaufgabe konnte nicht entfernt werden.",
   "svc.startup.error.invalidName": "Dieser Profilname kann nicht für den Start mit Windows verwendet werden.",
@@ -365,7 +359,6 @@
   "ui.oem.applyCtgp": "cTGP-Offset aktivieren",
   "ui.oem.applyDb": "Dynamic Boost aktivieren",
   "ui.oem.applyTitle": "Firmware-Einstellungen ändern",
-  "ui.tab.rom": "vBIOS-Kit",
   "oem.applying": "Schreibe ins Laptop-Firmware…",
   "oem.applied": "Übernommen: {requested}. Vom Firmware zurückgelesen: {state}."
 }
