@@ -14,7 +14,7 @@
   #define AppVersion "4.1.0"
 #endif
 #define ExeName "UnlockGPU.exe"
-; Pasta com o app publicado (exe + config\romoverride-capture.txt).
+; Pasta com o app publicado (exe unico).
 #define PublishDir "..\dist\portable"
 
 [Setup]
