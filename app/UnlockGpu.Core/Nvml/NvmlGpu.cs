@@ -20,6 +20,12 @@ public interface IGpu : IDisposable
     int SetOffset(ClockDomain domain, int mhz);
     int LockMemoryClock(uint mhz);
     int ResetMemoryClock();
+    /// <summary>Locks the core (graphics) clock to the range min..max (nvmlDeviceSetGpuLockedClocks). Codigo NVML.</summary>
+    int LockCoreClock(uint minMHz, uint maxMHz) => 3;
+    /// <summary>Removes the core clock lock (nvmlDeviceResetGpuLockedClocks). Codigo NVML.</summary>
+    int ResetCoreClock() => 3;
+    /// <summary>Core clocks the driver supports at the highest memory clock, highest first (empty when unknown).</summary>
+    IReadOnlyList<uint> SupportedCoreClocks() => [];
     string ErrorText(int rc);
 }
 
@@ -202,6 +208,28 @@ public sealed class NvmlGpu : IGpu, IGpuInitGeneration
 
     public int LockMemoryClock(uint mhz) { lock (_gate) return Write(d => NvmlNative.SetMemoryLockedClocks(d, mhz, mhz)); }
     public int ResetMemoryClock() { lock (_gate) return Write(d => NvmlNative.ResetMemoryLockedClocks(d)); }
+    public int LockCoreClock(uint minMHz, uint maxMHz) { lock (_gate) return Write(d => NvmlNative.SetGpuLockedClocks(d, minMHz, maxMHz)); }
+    public int ResetCoreClock() { lock (_gate) return Write(d => NvmlNative.ResetGpuLockedClocks(d)); }
+
+    public IReadOnlyList<uint> SupportedCoreClocks()
+    {
+        lock (_gate)
+        {
+            if (!EnsureInit()) return [];
+            _info ??= ReadInfo();
+            if (_info.MemClocks.Count == 0) return [];
+            try
+            {
+                uint mem = _info.MemClocks[0], n = 0;
+                int rc = NvmlNative.GetSupportedGraphicsClocks(_dev, mem, ref n, null);
+                if ((rc != NvmlNative.ErrorInsufficientSize && rc != NvmlNative.Success) || n == 0) return [];
+                var arr = new uint[n];
+                if (NvmlNative.GetSupportedGraphicsClocks(_dev, mem, ref n, arr) != 0) return [];
+                return arr.Take((int)n).Distinct().OrderByDescending(x => x).ToArray();
+            }
+            catch (EntryPointNotFoundException) { return []; }
+        }
+    }
 
     public string ErrorText(int rc) { lock (_gate) return ErrorTextUnsafe(rc); }
 

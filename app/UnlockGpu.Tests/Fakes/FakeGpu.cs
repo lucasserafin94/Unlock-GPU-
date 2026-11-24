@@ -97,6 +97,29 @@ public sealed class FakeGpu : IGpu, IGpuInitGeneration
         return 0;
     }
 
+    /// <summary>Supported core clocks (empty simulates a driver that does not report them).</summary>
+    public List<uint> CoreClocks { get; } = [3090, 2700, 2400, 1500, 600, 210];
+    public int CoreLockRc { get; set; }
+    public (uint Min, uint Max)? CoreLock { get; private set; }
+    public int CoreLockCalls { get; private set; }
+    public int CoreResetCalls { get; private set; }
+
+    public IReadOnlyList<uint> SupportedCoreClocks() => CoreClocks;
+
+    public int LockCoreClock(uint minMHz, uint maxMHz)
+    {
+        CoreLockCalls++;
+        if (CoreLockRc == 0) CoreLock = (minMHz, maxMHz);
+        return CoreLockRc;
+    }
+
+    public int ResetCoreClock()
+    {
+        CoreResetCalls++;
+        CoreLock = null;
+        return 0;
+    }
+
     public string ErrorText(int rc) => rc switch { 3 => "Not Supported (3)", 4 => "Insufficient Permissions (4)", _ => $"Error ({rc})" };
 
     public void Dispose() { }

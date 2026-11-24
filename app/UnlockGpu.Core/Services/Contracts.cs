@@ -26,6 +26,9 @@ public sealed record AppSettings
     public int GraphMinutes { get; init; } = 3;
     public bool CheckForUpdates { get; init; } = true;       // procurar versao nova no GitHub ao abrir e a cada 12 h
     public bool AutoInstallUpdates { get; init; }           // instalar sozinho quando achar (senao so avisa)
+    public bool TempGuardEnabled { get; init; }             // protecao por temperatura (pausa os ajustes)
+    public uint TempGuardLimitC { get; init; } = 85;        // temperatura de pausa (50-95 C)
+    public bool TempGuardResume { get; init; } = true;      // reaplicar o perfil quando esfriar
 }
 
 public interface ISettingsStore
@@ -43,6 +46,7 @@ public sealed record Profile
     public int? MemOffsetMHz { get; init; }
     public uint? VramLockMHz { get; init; }                  // 0 = destravar
     public double? PowerLimitW { get; init; }
+    public uint? CoreClockMaxMHz { get; init; }               // limite do clock do nucleo; 0 = tirar o limite
     public DateTime Saved { get; init; } = DateTime.Now;
     public string? Notes { get; init; }
 }

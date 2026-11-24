@@ -37,7 +37,8 @@ public sealed class AppServices : IDisposable
         Offsets = new OffsetService(_gpu, log, Tracker, WriteGate);
         Vram = new VramLockService(_gpu, paths, log, gate: WriteGate);
         Power = new PowerService(_gpu, paths, log, WriteGate);
-        Applier = new ProfileApplier(_gpu, Offsets, Vram, Power, log);
+        CoreLimit = new CoreClockLimitService(_gpu, paths, log, WriteGate);
+        Applier = new ProfileApplier(_gpu, Offsets, Vram, Power, log, CoreLimit);
         Profiles = new ProfileStore(paths);
         _monitor = new GpuMonitor(_gpu, log, Tracker);
         _recorder = new SessionRecorder(paths, log);
@@ -82,6 +83,8 @@ public sealed class AppServices : IDisposable
     public IStartupService Startup { get; }
     /// <summary>Updates from GitHub Releases.</summary>
     public IUpdateService Updates { get; }
+    /// <summary>Core clock cap (nvmlDeviceSetGpuLockedClocks).</summary>
+    public CoreClockLimitService CoreLimit { get; }
     /// <summary>Backup ZIP.</summary>
     public IBackupService Backup { get; }
     /// <summary>Automatic tuner.</summary>

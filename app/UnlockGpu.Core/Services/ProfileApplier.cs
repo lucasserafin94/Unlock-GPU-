@@ -15,10 +15,13 @@ public sealed class ProfileApplier : IProfileApplier
     readonly IVramLockService _vram;
     readonly IPowerService _power;
     readonly ILog _log;
+    readonly CoreClockLimitService? _coreLimit;
 
-    /// <summary>Creates the applier over the individual services.</summary>
-    public ProfileApplier(IGpu gpu, IOffsetService offsets, IVramLockService vram, IPowerService power, ILog log)
+    /// <summary>Creates the applier over the individual services (<paramref name="coreLimit"/> optional).</summary>
+    public ProfileApplier(IGpu gpu, IOffsetService offsets, IVramLockService vram, IPowerService power, ILog log,
+        CoreClockLimitService? coreLimit = null)
     {
+        _coreLimit = coreLimit;
         ArgumentNullException.ThrowIfNull(gpu);
         ArgumentNullException.ThrowIfNull(offsets);
         ArgumentNullException.ThrowIfNull(vram);
@@ -42,6 +45,8 @@ public sealed class ProfileApplier : IProfileApplier
             int mem = profile.MemOffsetMHz ?? _offsets.Get(ClockDomain.Memory)?.CurrentMHz ?? 0;
             results.Add(_offsets.Apply(core, mem));
         }
+        if (profile.CoreClockMaxMHz is uint cap && _coreLimit != null)
+            results.Add(cap == 0 ? _coreLimit.Remove() : _coreLimit.Limit(cap));
         if (profile.VramLockMHz is uint level)
             results.Add(level == 0 ? _vram.Unlock() : _vram.Lock(level));
         if (profile.PowerLimitW is double watts)
@@ -81,6 +86,7 @@ public sealed class ProfileApplier : IProfileApplier
             MemOffsetMHz = mem?.CurrentMHz,
             VramLockMHz = lockMHz,
             PowerLimitW = limit,
+            CoreClockMaxMHz = _coreLimit?.ActiveMaxMHz,
             Saved = DateTime.Now,
         };
     }
@@ -89,6 +95,7 @@ public sealed class ProfileApplier : IProfileApplier
     public IReadOnlyList<ApplyResult> ResetToDefaults()
     {
         var results = new List<ApplyResult> { _offsets.Apply(0, 0), _vram.Unlock() };
+        if (_coreLimit?.ActiveMaxMHz != null) results.Add(_coreLimit.Remove());
         _log.Info($"RESET to defaults: {results.Count(r => r.Ok)}/{results.Count} ok");
         return results;
     }

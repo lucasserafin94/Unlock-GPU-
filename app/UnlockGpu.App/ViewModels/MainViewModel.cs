@@ -59,6 +59,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Drift = new DriftViewModel(localizer, services.Profiles, services.Settings, services.UiState,
             name => Profiles.ApplyByNameAsync(name), Profiles.ResetToDefaultsAsync);
         Update = new UpdateViewModel(localizer, services.Updates, services.Settings, Banner, services.Log);
+        CoreLimit = new CoreLimitViewModel(localizer, services.CoreLimit, Banner);
+        TempGuard = new TempGuardViewModel(localizer, services.Settings);
         Settings = new SettingsViewModel(localizer, services.Settings, theme, services.Monitor, Startup, Update);
         _tabs = [Monitor, Tuning, AutoTune, Sessions, Profiles, Oem, Settings];
 
@@ -69,6 +71,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _s.Settings.Changed += OnSettingsSaved;
         _l.Changed += OnLanguageChanged;
         Profiles.Applied += OnHardwareChanged;
+        CoreLimit.Applied += OnHardwareChanged;
         Profiles.ProfilesChanged += OnProfilesChanged;
         AutoTune.OffsetsChanged += OnHardwareChanged;
         UpdateHealth(_s.Stability.Current);
@@ -97,6 +100,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public StartupViewModel Startup { get; }
     /// <summary>Updates card and background check (shown in the Settings tab).</summary>
     public UpdateViewModel Update { get; }
+    /// <summary>Core clock cap card (Tuning tab).</summary>
+    public CoreLimitViewModel CoreLimit { get; }
+    /// <summary>Temperature protection card (Tuning tab).</summary>
+    public TempGuardViewModel TempGuard { get; }
 
     /// <summary>"v4.0.0".</summary>
     public string VersionText { get; }
@@ -125,6 +132,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _infoChecked = true;
         UpdateHeader();
         if (available) await Tuning.InitializeAsync().ConfigureAwait(true);
+        if (available) await CoreLimit.InitializeAsync().ConfigureAwait(true);
         await Startup.InitializeAsync().ConfigureAwait(true);
         Update.Start();
         await Oem.RefreshCommand.ExecuteAsync().ConfigureAwait(true);
@@ -158,6 +166,59 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var history = _s.Monitor.History;
         var ctx = new SampleContext(sample, lockState, Average(history, sample.Time), history, info);
         _ui.Post(() => Dispatch(ctx));
+
+        // Protecao por temperatura: decide aqui (thread do monitor) e age na thread da interface.
+        var st = _s.Settings.Current;
+        var action = _tempGuard.Feed(sample, st.TempGuardEnabled, st.TempGuardLimitC, st.TempGuardResume);
+        if (action != TempGuardAction.None)
+        {
+            uint temp = sample.TempC;
+            _ui.Post(() => _ = OnTempGuardAsync(action, temp));
+        }
+    }
+
+    readonly TemperatureGuard _tempGuard = new();
+
+    async Task OnTempGuardAsync(TempGuardAction action, uint tempC)
+    {
+        if (_disposed) return;
+        try
+        {
+            uint limit = _s.Settings.Current.TempGuardLimitC;
+            if (action == TempGuardAction.Trip)
+            {
+                // O ajuste automatico tem a propria parada por temperatura e segura a escrita na GPU.
+                if (AutoTune.IsRunning)
+                {
+                    Banner.Show(_l.T("ui.tempGuard.trippedDuringTune", ("temp", tempC), ("limit", limit)), BannerKind.Warning);
+                    return;
+                }
+                var st = _s.Settings.Current;
+                string? active = _s.UiState.Current.LastProfile ?? (st.ApplyProfileAtStartup ? st.StartupProfile : null);
+                _s.Log.Warn($"TEMP GUARD {tempC} C >= {limit} C: tuning paused (profile '{active}')");
+                await Profiles.ResetToDefaultsAsync().ConfigureAwait(true);
+                TempGuard.SetPaused(active);
+                Banner.Show(_l.T("ui.tempGuard.tripped", ("temp", tempC), ("limit", limit)), BannerKind.Warning);
+                return;
+            }
+            string? name = TempGuard.PausedProfile;
+            TempGuard.ClearPaused();
+            _s.Log.Info($"TEMP GUARD cooled to {tempC} C: resuming (profile '{name}')");
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                Banner.Show(_l.T("ui.tempGuard.cooled", ("temp", tempC)), BannerKind.Info);
+                return;
+            }
+            var results = await Profiles.ApplyByNameAsync(name).ConfigureAwait(true);
+            if (results != null)
+                Banner.Show(_l.T("ui.tempGuard.resumed", ("temp", tempC), ("name", name)) + Environment.NewLine + ResultText.Describe(_l, results),
+                    results.All(r => r.Ok) ? BannerKind.Success : BannerKind.Error);
+        }
+        catch (Exception ex)
+        {
+            _s.Log.Error("UI temperature guard", ex);
+            Banner.Show(ResultText.Exception(_l, ex), BannerKind.Error);
+        }
     }
 
     void Dispatch(SampleContext ctx)
@@ -228,6 +289,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
         }
         Drift.ReloadProfile();
+        _ = CoreLimit.ReloadAsync();
         _ = ReloadOffsetsSafeAsync();
     }
 
@@ -248,6 +310,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         foreach (var tab in _tabs) tab.OnLanguageChanged();
         Drift.OnLanguageChanged();
         Update.OnLanguageChanged();
+        CoreLimit.OnLanguageChanged();
+        TempGuard.Refresh();
         UpdateHealth(_s.Stability.Current);
         UpdateHeader();
     }
@@ -261,6 +325,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             && _s.Monitor.Interval != TimeSpan.FromSeconds(settings.RefreshSeconds))
             _s.Monitor.Interval = TimeSpan.FromSeconds(settings.RefreshSeconds);
         foreach (var tab in _tabs) tab.OnSettingsChanged(settings);
+        TempGuard.Refresh();
+        if (!settings.TempGuardEnabled && TempGuard.Paused) TempGuard.ClearPaused();
         Drift.ReloadProfile();
     }
 
@@ -320,6 +386,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _l.Changed -= OnLanguageChanged;
         Update.Dispose();
         Profiles.Applied -= OnHardwareChanged;
+        CoreLimit.Applied -= OnHardwareChanged;
         Profiles.ProfilesChanged -= OnProfilesChanged;
         AutoTune.OffsetsChanged -= OnHardwareChanged;
         _s.Monitor.Stop();

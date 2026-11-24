@@ -195,6 +195,8 @@ public sealed class ProfilesViewModel : TabViewModel
         if (p.CoreOffsetMHz is int core) parts.Add(L.T("ui.profiles.d.core", ("v", Format.Offset(core, c))));
         if (p.MemOffsetMHz is int mem) parts.Add(L.T("ui.profiles.d.mem", ("v", Format.Offset(mem, c))));
         if (p.VramLockMHz is uint lv) parts.Add(lv == 0 ? L.T("ui.profiles.d.vramAuto") : L.T("ui.profiles.d.vram", ("v", Format.Number(lv, c))));
+        if (p.CoreClockMaxMHz is uint cap)
+            parts.Add(cap == 0 ? L.T("ui.profiles.d.coreLimitOff") : L.T("ui.profiles.d.coreLimit", ("v", Format.Number(cap, c))));
         if (p.PowerLimitW is double w) parts.Add(L.T("ui.profiles.d.power", ("v", Format.WattsWhole(w, c))));
         return parts.Count == 0 ? L.T("ui.profiles.d.empty") : string.Join(" · ", parts);
     }

@@ -60,7 +60,7 @@ public sealed class SilentProfileRunner
             var offsets = new OffsetService(gpu, _log, tracker);
             var vram = new VramLockService(gpu, _paths, _log);
             var power = new PowerService(gpu, _paths, _log);
-            var applier = new ProfileApplier(gpu, offsets, vram, power, _log);
+            var applier = new ProfileApplier(gpu, offsets, vram, power, _log, new CoreClockLimitService(gpu, _paths, _log));
             var results = applier.Apply(profile);
             foreach (var r in results)
                 _log.Info($"SILENT: {(r.Ok ? "ok" : "FAILED")} requested={r.RequestedText} readBack={r.ReadBackText} error={r.ErrorText}");

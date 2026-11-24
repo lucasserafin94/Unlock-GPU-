@@ -70,4 +70,11 @@ public static class ServiceTextKeys
     /// <summary>The file is not a valid Unlock GPU backup.</summary>
     public const string BackupInvalid = "svc.backup.error.invalid";
 
+    // ---- core clock limit ----
+    /// <summary>The driver does not report the supported core clocks.</summary>
+    public const string CoreLimitUnavailable = "svc.coreLimit.error.unavailable";
+    /// <summary>The requested cap is outside the driver's supported clocks.</summary>
+    public const string CoreLimitOutOfRange = "svc.coreLimit.error.outOfRange";
+    /// <summary>The driver refused the cap.</summary>
+    public const string CoreLimitDriver = "svc.coreLimit.error.driver";
 }

@@ -51,6 +51,9 @@ internal static partial class NvmlNative
     [DllImport(Dll, EntryPoint = "nvmlDeviceSetClockOffsets")] public static extern int SetClockOffsets(IntPtr device, ref ClockOffset offset);
     [DllImport(Dll, EntryPoint = "nvmlDeviceSetMemoryLockedClocks")] public static extern int SetMemoryLockedClocks(IntPtr device, uint minMHz, uint maxMHz);
     [DllImport(Dll, EntryPoint = "nvmlDeviceResetMemoryLockedClocks")] public static extern int ResetMemoryLockedClocks(IntPtr device);
+    [DllImport(Dll, EntryPoint = "nvmlDeviceSetGpuLockedClocks")] public static extern int SetGpuLockedClocks(IntPtr device, uint minMHz, uint maxMHz);
+    [DllImport(Dll, EntryPoint = "nvmlDeviceResetGpuLockedClocks")] public static extern int ResetGpuLockedClocks(IntPtr device);
+    [DllImport(Dll, EntryPoint = "nvmlDeviceGetSupportedGraphicsClocks")] public static extern int GetSupportedGraphicsClocks(IntPtr device, uint memMHz, ref uint count, [Out] uint[]? clocks);
 
     /// <summary>Le uma string C (ASCII/UTF-8) de um buffer preenchido pela NVML.</summary>
     public static string CString(byte[] buf)

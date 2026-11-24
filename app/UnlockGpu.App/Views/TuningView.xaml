@@ -125,6 +125,72 @@
                     <TextBlock Text="{l:Tr ui.budget.note}" Style="{StaticResource Note}"/>
                 </StackPanel>
             </Border>
+
+            <!-- core clock limit -->
+            <Border Style="{StaticResource Card}" DataContext="{Binding DataContext.CoreLimit, RelativeSource={RelativeSource AncestorType=Window}}">
+                <StackPanel>
+                    <TextBlock Text="{l:Tr ui.coreLimit.title}" Style="{StaticResource SectionTitle}"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="90"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{l:Tr ui.coreLimit.max}" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                        <Slider Grid.Column="1" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
+                                SmallChange="15" LargeChange="150" IsEnabled="{Binding Available}"
+                                AutomationProperties.Name="{l:Tr ui.coreLimit.max}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding ValueText}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                    </Grid>
+                    <TextBlock Text="{Binding StateText}" Style="{StaticResource Caption}" Margin="90,2,0,0" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <Button Content="{l:Tr ui.coreLimit.remove}" Command="{Binding RemoveCommand}" Margin="0,0,8,0"/>
+                        <Button Content="{l:Tr ui.coreLimit.apply}" Command="{Binding ApplyCommand}" Style="{StaticResource AccentButton}"/>
+                    </StackPanel>
+                    <TextBlock Text="{l:Tr ui.coreLimit.note}" Style="{StaticResource Note}"/>
+                </StackPanel>
+            </Border>
+
+            <!-- temperature protection -->
+            <Border Style="{StaticResource Card}" DataContext="{Binding DataContext.TempGuard, RelativeSource={RelativeSource AncestorType=Window}}">
+                <StackPanel>
+                    <TextBlock Text="{l:Tr ui.tempGuard.title}" Style="{StaticResource SectionTitle}"/>
+                    <CheckBox Style="{StaticResource Switch}" Content="{l:Tr ui.tempGuard.enable}" IsChecked="{Binding Enabled}"/>
+                    <Grid Margin="0,10,0,0" IsEnabled="{Binding Enabled}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{l:Tr ui.tempGuard.limit}" Foreground="{StaticResource TextBrush}"/>
+                            <TextBlock Text="{Binding RangeText}" Style="{StaticResource Caption}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBox Width="64" Text="{Binding LimitText, UpdateSourceTrigger=PropertyChanged}" HorizontalContentAlignment="Center"
+                                     AutomationProperties.Name="{l:Tr ui.tempGuard.limit}"/>
+                            <TextBlock Text="°C" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextDimBrush}"/>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="{l:Tr ui.tempGuard.invalid}" Foreground="{StaticResource DangerBrush}" FontSize="11.5" Margin="0,4,0,0"
+                               Visibility="{Binding LimitInvalid, Converter={StaticResource BoolToVis}}"/>
+                    <CheckBox Style="{StaticResource Switch}" Content="{l:Tr ui.tempGuard.resume}" IsChecked="{Binding Resume}"
+                              IsEnabled="{Binding Enabled}" Margin="0,10,0,0"/>
+                    <TextBlock Text="{Binding StatusText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{StaticResource TextDimBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Paused}" Value="True">
+                                        <Setter Property="Foreground" Value="{StaticResource WarnBrush}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <TextBlock Text="{l:Tr ui.tempGuard.note}" Style="{StaticResource Note}"/>
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>
