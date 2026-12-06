@@ -9,8 +9,10 @@ public enum TempGuardAction
     None,
     /// <summary>The GPU stayed at or above the limit: pause the tuning (back to driver defaults).</summary>
     Trip,
-    /// <summary>The GPU cooled down for long enough: reapply the paused profile.</summary>
+    /// <summary>The GPU cooled down for long enough: put the paused tuning back.</summary>
     Resume,
+    /// <summary>The GPU cooled down and resuming is off: only the state changes.</summary>
+    Rearmed,
 }
 
 /// <summary>
@@ -79,7 +81,18 @@ public sealed class TemperatureGuard
             if (sample.Time - _coolSince.Value < ResumeHold) return TempGuardAction.None;
             _paused = false;
             _coolSince = null;
-            return resume ? TempGuardAction.Resume : TempGuardAction.None;
+            return resume ? TempGuardAction.Resume : TempGuardAction.Rearmed;
+        }
+    }
+
+    /// <summary>Back to watching: the pause could not be applied, or the user applied something new while paused.</summary>
+    public void Rearm()
+    {
+        lock (_gate)
+        {
+            _paused = false;
+            _hot = 0;
+            _coolSince = null;
         }
     }
 }

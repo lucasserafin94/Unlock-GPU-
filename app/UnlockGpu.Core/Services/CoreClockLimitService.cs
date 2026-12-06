@@ -116,6 +116,18 @@ public sealed class CoreClockLimitService
         finally { _gate?.EndWrite(); }
     }
 
+    /// <summary>
+    /// After a driver reset the cap may or may not still be in the driver and NVML cannot tell: puts it back, or removes it
+    /// when reapplying is off. Either way the recorded state matches the hardware again. Null when there was no cap.
+    /// </summary>
+    public ApplyResult? Reconcile(bool reapply)
+    {
+        if (ActiveMaxMHz is not uint active) return null;
+        var r = reapply ? Limit(active) : Remove();
+        if (!r.Ok) Save(null);
+        return r;
+    }
+
     void Save(uint? max)
     {
         try { JsonStore.Save(_stateFile, new StateFile(max, _bootTimeUtc())); }

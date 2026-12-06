@@ -1,127 +1,144 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using UnlockGpu.Core.Infrastructure;
 using UnlockGpu.Core.Update;
 
 namespace UnlockGpu.Tests;
 
-/// <summary>GitHub release check, installer selection and verified download (fake HTTP, no network).</summary>
-public sealed class UpdateServiceTests
+/// <summary>Release selection, verified download and the relaunch command (fake HTTP, no network, nothing is run).</summary>
+public sealed class UpdateServiceTests : TempDirTest
 {
+    const string Repo = "https://github.com/lucasserafin94/Unlock-GPU-/releases/download/";
     static readonly byte[] Payload = Encoding.ASCII.GetBytes("fake installer bytes");
     static readonly string PayloadSha = Convert.ToHexStringLower(SHA256.HashData(Payload));
 
-    static string ReleaseJson(string tag, bool prerelease = false, string? sha = null, long? size = null, string assetName = "UnlockGPU-Setup-4.2.0.exe") =>
+    static string Release(string tag, string asset, bool prerelease = false, string? sha = null, string? url = null) =>
         $$"""
-        {
-          "tag_name": "{{tag}}",
-          "html_url": "https://github.com/lucasserafin94/Unlock-GPU-/releases/tag/{{tag}}",
-          "body": "notes",
-          "draft": false,
-          "prerelease": {{(prerelease ? "true" : "false")}},
-          "assets": [
-            { "name": "UnlockGPU-4.2.0-portable-win-x64.zip", "browser_download_url": "https://example.test/portable.zip", "size": 10 },
-            { "name": "{{assetName}}", "browser_download_url": "https://example.test/setup.exe", "size": {{size ?? Payload.Length}}{{(sha == null ? "" : $", \"digest\": \"sha256:{sha}\"")}} }
-          ]
-        }
+        { "tag_name": "{{tag}}", "body": "notes", "draft": false, "prerelease": {{(prerelease ? "true" : "false")}},
+          "html_url": "https://evil.test/page",
+          "assets": [ { "name": "{{asset}}", "browser_download_url": "{{url ?? Repo + tag + "/" + asset}}", "size": {{Payload.Length}}{{(sha == null ? "" : $", \"digest\": \"sha256:{sha}\"")}} } ] }
         """;
+
+    static string Ours(string version, bool prerelease = false) =>
+        Release("semkit-v" + version, $"UnlockGPU-SemKit-Setup-{version}.exe", prerelease, PayloadSha);
+
+    static string List(params string[] releases) => "[" + string.Join(",", releases) + "]";
 
     sealed class FakeHttp(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
-        public List<Uri> Requests { get; } = [];
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(respond(request));
+    }
+
+    /// <summary>Response body that never delivers data.</summary>
+    sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            Requests.Add(request.RequestUri!);
-            return Task.FromResult(respond(request));
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            return 0;
         }
     }
 
-    static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    string DownloadDir() => Directory.CreateDirectory(Path.Combine(Root, "dl-" + Guid.NewGuid().ToString("N"))).FullName;
 
-    static AppPaths TempPaths() => new(Path.Combine(Path.GetTempPath(), "ug-upd-" + Guid.NewGuid().ToString("N")));
+    UpdateService Create(string version, HttpMessageHandler http, TimeSpan? stall = null) =>
+        new(Log, Version.Parse(version), http, DownloadDir, stall);
 
     [Test]
     public void ParseVersion_AcceptsTagsWithAndWithoutPrefix()
     {
-        Check.Equal(new Version(4, 2, 0), UpdateService.ParseVersion("v4.2.0"));
-        Check.Equal(new Version(4, 2, 0), UpdateService.ParseVersion("4.2"));
-        Check.Equal(new Version(5, 0, 1), UpdateService.ParseVersion("v5.0.1-beta"));
+        Check.Equal(new Version(4, 4, 0), UpdateService.ParseVersion("semkit-v4.4.0"));
+        Check.Equal(new Version(4, 2, 0), UpdateService.ParseVersion("v4.2"));
         Check.Equal((Version?)null, UpdateService.ParseVersion("latest"));
-        Check.Equal((Version?)null, UpdateService.ParseVersion(""));
+        Check.Equal((Version?)null, UpdateService.ParseVersion("v99999999999999"));
+        Check.Equal((Version?)null, UpdateService.ParseVersion(null));
     }
 
     [Test]
-    public void ParseRelease_PicksInstallerAndDigest_SkipsPrerelease()
+    public void OtherEdition_IsNeverOffered_EvenWithAHigherVersion()
     {
-        var r = UpdateService.ParseRelease(ReleaseJson("v4.2.0", sha: PayloadSha))!;
-        Check.Equal(new Version(4, 2, 0), r.Version);
-        Check.Equal("UnlockGPU-Setup-4.2.0.exe", r.InstallerName);
-        Check.Equal(PayloadSha, r.InstallerSha256);
-        Check.True(r.CanInstall);
-        Check.Equal((UpdateInfo?)null, UpdateService.ParseRelease(ReleaseJson("v4.3.0", prerelease: true)));
-        var noInstaller = UpdateService.ParseRelease(ReleaseJson("v4.2.0", assetName: "something-else.exe"))!;
-        Check.False(noInstaller.CanInstall);
+        string kit = Release("v9.9.9", "UnlockGPU-Setup-9.9.9.exe", sha: PayloadSha);
+        Check.Equal((UpdateInfo?)null, UpdateService.ParseReleases(List(kit)));
+        Check.Equal(new Version(4, 5, 0), UpdateService.ParseReleases(List(kit, Ours("4.4.0"), Ours("4.5.0"), Ours("4.6.0", prerelease: true)))!.Version);
     }
 
     [Test]
-    public void Check_ReportsOnlyNewerVersions() => Check_ReportsOnlyNewerVersionsAsync().GetAwaiter().GetResult();
-
-    static async Task Check_ReportsOnlyNewerVersionsAsync()
+    public void Installer_NeedsDigestAndRepositoryUrl()
     {
-        using var http = new FakeHttp(_ => Json(ReleaseJson("v4.2.0")));
-        using var older = new UpdateService(TempPaths(), new MemoryLog(), new Version(4, 1, 0), http);
-        using var same = new UpdateService(TempPaths(), new MemoryLog(), new Version(4, 2, 0), http);
-        using var newer = new UpdateService(TempPaths(), new MemoryLog(), new Version(4, 3, 0), http);
-        Check.Equal(new Version(4, 2, 0), (await older.CheckAsync(CancellationToken.None).ConfigureAwait(false))?.Version);
-        Check.Equal((UpdateInfo?)null, await same.CheckAsync(CancellationToken.None).ConfigureAwait(false));
-        Check.Equal((UpdateInfo?)null, await newer.CheckAsync(CancellationToken.None).ConfigureAwait(false));
-        Check.True(http.Requests.All(u => u.AbsoluteUri == "https://api.github.com/repos/lucasserafin94/Unlock-GPU-/releases/latest"));
+        const string asset = "UnlockGPU-SemKit-Setup-4.5.0.exe";
+        Check.True(UpdateService.ParseReleases(List(Ours("4.5.0")))!.CanInstall);
+        Check.False(UpdateService.ParseReleases(List(Release("semkit-v4.5.0", asset)))!.CanInstall, "no digest");
+        Check.False(UpdateService.ParseReleases(List(Release("semkit-v4.5.0", asset, sha: "zz")))!.CanInstall, "bad digest");
+        foreach (string url in new[] { "https://evil.test/" + asset, "http://github.com/lucasserafin94/Unlock-GPU-/releases/download/x/" + asset, "https://github.com/other/repo/releases/download/x/" + asset })
+            Check.False(UpdateService.ParseReleases(List(Release("semkit-v4.5.0", asset, sha: PayloadSha, url: url)))!.CanInstall, url);
+        Check.Equal("github.com", UpdateService.ParseReleases(List(Ours("4.5.0")))!.PageUrl.Host);
     }
 
     [Test]
-    public void Check_NoReleaseYet_IsNotAnError() => Check_NoReleaseYet_IsNotAnErrorAsync().GetAwaiter().GetResult();
-
-    static async Task Check_NoReleaseYet_IsNotAnErrorAsync()
+    public void Check_ReportsOnlyNewerVersions()
     {
-        using var http = new FakeHttp(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        using var svc = new UpdateService(TempPaths(), new MemoryLog(), new Version(4, 1, 0), http);
-        Check.Equal((UpdateInfo?)null, await svc.CheckAsync(CancellationToken.None).ConfigureAwait(false));
+        using var http = new FakeHttp(_ => new(HttpStatusCode.OK) { Content = new StringContent(List(Ours("4.4.0"))) });
+        using var older = Create("4.3.0", http);
+        using var same = Create("4.4.0", http);
+        Check.Equal(new Version(4, 4, 0), older.CheckAsync(CancellationToken.None).GetAwaiter().GetResult()?.Version);
+        Check.Equal((UpdateInfo?)null, same.CheckAsync(CancellationToken.None).GetAwaiter().GetResult());
+        using var none = new FakeHttp(_ => new(HttpStatusCode.NotFound));
+        using var svc = Create("4.3.0", none);
+        Check.Equal((UpdateInfo?)null, svc.CheckAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
     [Test]
-    public void Download_VerifiesShaAndSize() => Download_VerifiesShaAndSizeAsync().GetAwaiter().GetResult();
-
-    static async Task Download_VerifiesShaAndSizeAsync()
+    public void Download_VerifiesShaAndSize_AndCleansUpOnFailure()
     {
-        using var http = new FakeHttp(req => req.RequestUri!.AbsolutePath.EndsWith("setup.exe", StringComparison.Ordinal)
-            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) }
-            : Json(ReleaseJson("v4.2.0", sha: PayloadSha)));
-        var paths = TempPaths();
-        using var svc = new UpdateService(paths, new MemoryLog(), new Version(4, 1, 0), http);
-        var update = (await svc.CheckAsync(CancellationToken.None).ConfigureAwait(false))!;
-        double last = 0;
-        string file = await svc.DownloadAsync(update, new SyncProgress(p => last = p), CancellationToken.None).ConfigureAwait(false);
-        Check.True(File.Exists(file));
+        using var http = new FakeHttp(_ => new(HttpStatusCode.OK) { Content = new ByteArrayContent(Payload) });
+        using var svc = Create("4.3.0", http);
+        var update = UpdateService.ParseReleases(List(Ours("4.4.0")))!;
+        string file = svc.DownloadAsync(update, null, CancellationToken.None).GetAwaiter().GetResult();
         Check.Equal(PayloadSha, Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file))));
-        Check.Equal(1.0, last);
+        Directory.Delete(Path.GetDirectoryName(file)!, recursive: true);
 
-        var tampered = update with { InstallerSha256 = new string('0', 64) };
-        bool shaRejected = false;
-        try { await svc.DownloadAsync(tampered, null, CancellationToken.None).ConfigureAwait(false); }
-        catch (InvalidDataException) { shaRejected = true; }
-        Check.True(shaRejected, "a SHA-256 mismatch must reject the installer");
-
-        var truncated = update with { InstallerSha256 = null, InstallerSize = Payload.Length + 5 };
-        bool sizeRejected = false;
-        try { await svc.DownloadAsync(truncated, null, CancellationToken.None).ConfigureAwait(false); }
-        catch (InvalidDataException) { sizeRejected = true; }
-        Check.True(sizeRejected, "an incomplete download must be rejected");
-        Check.False(Directory.EnumerateFiles(Path.Combine(paths.DataDir, "updates"), "*.exe").Any(), "rejected downloads leave no installer behind");
+        Check.True(Throws<InvalidDataException>(() => svc.DownloadAsync(update with { InstallerSha256 = new string('0', 64) }, null, CancellationToken.None)), "SHA-256");
+        Check.True(Throws<InvalidDataException>(() => svc.DownloadAsync(update with { InstallerSize = Payload.Length + 5 }, null, CancellationToken.None)), "size");
+        Check.True(Throws<InvalidOperationException>(() => svc.DownloadAsync(update with { InstallerSha256 = null }, null, CancellationToken.None)), "no digest");
+        Check.Equal(0, Directory.GetDirectories(Root, "dl-*").Length);
     }
 
-    sealed class SyncProgress(Action<double> report) : IProgress<double>
+    [Test]
+    public void StalledDownload_TimesOut()
     {
-        public void Report(double value) => report(value);
+        using var body = new StalledStream();
+        using var http = new FakeHttp(_ => new(HttpStatusCode.OK) { Content = new StreamContent(body) });
+        using var svc = Create("4.3.0", http, TimeSpan.FromMilliseconds(100));
+        Check.True(Throws<TimeoutException>(() => svc.DownloadAsync(UpdateService.ParseReleases(List(Ours("4.4.0")))!, null, CancellationToken.None)));
+    }
+
+    [Test]
+    public void OnlyTheInstalledCopy_CanUpdateItself()
+    {
+        const string dir = @"C:\Program Files\Unlock GPU SemKit";
+        Check.True(UpdateService.IsInstalledAt(dir + @"\UnlockGPU.exe", dir + @"\"));
+        Check.False(UpdateService.IsInstalledAt(@"D:\portable\UnlockGPU.exe", dir));
+        Check.False(UpdateService.IsInstalledAt(dir + @"\UnlockGPU.exe", null));
+        const string odd = @"C:\a & calc\b";
+        Check.False(UpdateService.IsInstalledAt(odd + @"\UnlockGPU.exe", odd));
+    }
+
+    [Test]
+    public void Command_RejectsPathsCmdWouldInterpret()
+    {
+        string ok = UpdateService.BuildCommand(@"C:\ProgramData\u\setup.exe", @"C:\Program Files\X\UnlockGPU.exe");
+        Check.True(ok.Contains(@"/DIR=""C:\Program Files\X""", StringComparison.Ordinal));
+        foreach (string bad in new[] { "C:\\x\" & calc & \"\\a.exe", @"C:\%TEMP%\a.exe", @"relative\a.exe" })
+        {
+            bool threw = false;
+            try { UpdateService.BuildCommand(bad, @"C:\X\UnlockGPU.exe"); } catch (InvalidOperationException) { threw = true; }
+            Check.True(threw, bad);
+        }
+    }
+
+    static bool Throws<T>(Func<Task> action) where T : Exception
+    {
+        try { action().GetAwaiter().GetResult(); return false; }
+        catch (T) { return true; }
     }
 }

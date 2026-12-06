@@ -123,7 +123,7 @@ public sealed class ProfilesViewModel : TabViewModel
     public async Task ResetToDefaultsAsync()
     {
         var results = await Task.Run(_applier.ResetToDefaults).ConfigureAwait(true);
-        _uiState.SetLastProfile(null);
+        if (results.All(r => r.Ok)) _uiState.SetLastProfile(null);
         _banner.Show(L.T("ui.profiles.resetDone") + Environment.NewLine + ResultText.Describe(L, results),
             results.All(r => r.Ok) ? BannerKind.Success : BannerKind.Error);
         Applied?.Invoke(this, EventArgs.Empty);

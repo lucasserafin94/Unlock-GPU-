@@ -58,7 +58,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Startup = new StartupViewModel(localizer, services.Startup, services.Profiles, services.Settings, Banner);
         Drift = new DriftViewModel(localizer, services.Profiles, services.Settings, services.UiState,
             name => Profiles.ApplyByNameAsync(name), Profiles.ResetToDefaultsAsync);
-        Update = new UpdateViewModel(localizer, services.Updates, services.Settings, Banner, services.Log);
+        // Fechar para atualizar no meio de um ajuste automatico perderia o teste ou o resultado ainda nao decidido.
+        Update = new UpdateViewModel(localizer, services.Updates, services.Settings, Banner, services.Log,
+            () => !AutoTune.IsRunning && !AutoTune.HasResult);
         CoreLimit = new CoreLimitViewModel(localizer, services.CoreLimit, Banner);
         TempGuard = new TempGuardViewModel(localizer, services.Settings);
         Settings = new SettingsViewModel(localizer, services.Settings, theme, services.Monitor, Startup, Update);
@@ -72,6 +74,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _l.Changed += OnLanguageChanged;
         Profiles.Applied += OnHardwareChanged;
         CoreLimit.Applied += OnHardwareChanged;
+        CoreLimit.ActiveChanged += OnCoreLimitRead;
+        Profiles.Applied += OnUserApplied;
+        Tuning.Applied += OnUserApplied;
+        AutoTune.OffsetsChanged += OnUserApplied;
         Profiles.ProfilesChanged += OnProfilesChanged;
         AutoTune.OffsetsChanged += OnHardwareChanged;
         UpdateHealth(_s.Stability.Current);
@@ -167,7 +173,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         var ctx = new SampleContext(sample, lockState, Average(history, sample.Time), history, info);
         _ui.Post(() => Dispatch(ctx));
 
-        // Protecao por temperatura: decide aqui (thread do monitor) e age na thread da interface.
+        // Protecao por temperatura: decide aqui (thread do monitor) e age na thread da interface. Durante o ajuste
+        // automatico ela espera: ele tem a propria parada por temperatura e segura a escrita na GPU.
+        if (AutoTune.IsRunning) return;
         var st = _s.Settings.Current;
         var action = _tempGuard.Feed(sample, st.TempGuardEnabled, st.TempGuardLimitC, st.TempGuardResume);
         if (action != TempGuardAction.None)
@@ -178,48 +186,80 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     readonly TemperatureGuard _tempGuard = new();
+    // O que estava na GPU quando a protecao pausou (lido do hardware, nao o nome de um perfil). Null = sem pausa.
+    Profile? _pausedTuning;
 
     async Task OnTempGuardAsync(TempGuardAction action, uint tempC)
     {
         if (_disposed) return;
         try
         {
-            uint limit = _s.Settings.Current.TempGuardLimitC;
-            if (action == TempGuardAction.Trip)
-            {
-                // O ajuste automatico tem a propria parada por temperatura e segura a escrita na GPU.
-                if (AutoTune.IsRunning)
-                {
-                    Banner.Show(_l.T("ui.tempGuard.trippedDuringTune", ("temp", tempC), ("limit", limit)), BannerKind.Warning);
-                    return;
-                }
-                var st = _s.Settings.Current;
-                string? active = _s.UiState.Current.LastProfile ?? (st.ApplyProfileAtStartup ? st.StartupProfile : null);
-                _s.Log.Warn($"TEMP GUARD {tempC} C >= {limit} C: tuning paused (profile '{active}')");
-                await Profiles.ResetToDefaultsAsync().ConfigureAwait(true);
-                TempGuard.SetPaused(active);
-                Banner.Show(_l.T("ui.tempGuard.tripped", ("temp", tempC), ("limit", limit)), BannerKind.Warning);
-                return;
-            }
-            string? name = TempGuard.PausedProfile;
-            TempGuard.ClearPaused();
-            _s.Log.Info($"TEMP GUARD cooled to {tempC} C: resuming (profile '{name}')");
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                Banner.Show(_l.T("ui.tempGuard.cooled", ("temp", tempC)), BannerKind.Info);
-                return;
-            }
-            var results = await Profiles.ApplyByNameAsync(name).ConfigureAwait(true);
-            if (results != null)
-                Banner.Show(_l.T("ui.tempGuard.resumed", ("temp", tempC), ("name", name)) + Environment.NewLine + ResultText.Describe(_l, results),
-                    results.All(r => r.Ok) ? BannerKind.Success : BannerKind.Error);
+            if (action == TempGuardAction.Trip) await PauseTuningAsync(tempC).ConfigureAwait(true);
+            else await ResumeTuningAsync(action == TempGuardAction.Resume, tempC).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
+            if (action == TempGuardAction.Trip) _tempGuard.Rearm();
             _s.Log.Error("UI temperature guard", ex);
             Banner.Show(ResultText.Exception(_l, ex), BannerKind.Error);
         }
     }
+
+    async Task PauseTuningAsync(uint tempC)
+    {
+        // O ajuste automatico comecou entre a leitura e aqui: volta a vigiar quando ele terminar.
+        if (AutoTune.IsRunning) { _tempGuard.Rearm(); return; }
+
+        // Numa nova tentativa vale a primeira captura; a pausa anterior pode ter sido aplicada pela metade.
+        var tuning = _pausedTuning ?? await Task.Run(() => _s.Applier.Capture("pause")).ConfigureAwait(true);
+        if (tuning is not ({ CoreOffsetMHz: > 0 } or { MemOffsetMHz: > 0 } or { VramLockMHz: > 0 }))
+        {
+            _tempGuard.Rearm();   // nada que esquente a GPU foi aplicado: nao ha o que pausar
+            return;
+        }
+        _pausedTuning = tuning;
+        var results = await Task.Run(_s.Applier.PauseTuning).ConfigureAwait(true);
+        RefreshHardwareViews();
+        uint limit = _s.Settings.Current.TempGuardLimitC;
+        if (results.All(r => r.Ok))
+        {
+            _s.Log.Warn($"TEMP GUARD {tempC} C >= {limit} C: tuning paused");
+            TempGuard.SetPaused(true);
+            Banner.Show(_l.T("ui.tempGuard.tripped", ("temp", tempC), ("limit", limit)), BannerKind.Warning);
+            return;
+        }
+        _s.Log.Warn($"TEMP GUARD {tempC} C >= {limit} C: pause FAILED, will retry");
+        _tempGuard.Rearm();
+        Banner.Show(_l.T("ui.tempGuard.pauseFailed", ("temp", tempC)) + Environment.NewLine + ResultText.Describe(_l, results), BannerKind.Error);
+    }
+
+    async Task ResumeTuningAsync(bool reapply, uint tempC)
+    {
+        var tuning = _pausedTuning;
+        _pausedTuning = null;
+        TempGuard.SetPaused(false);
+        if (tuning == null || !reapply || AutoTune.IsRunning) return;
+        // So o que a pausa tirou: o limite do nucleo e o de potencia nao foram mexidos.
+        var back = tuning with { PowerLimitW = null, CoreClockMaxMHz = null };
+        var results = await Task.Run(() => _s.Applier.Apply(back)).ConfigureAwait(true);
+        RefreshHardwareViews();
+        _s.Log.Info($"TEMP GUARD cooled to {tempC} C: tuning restored");
+        Banner.Show(_l.T("ui.tempGuard.resumed", ("temp", tempC)) + Environment.NewLine + ResultText.Describe(_l, results),
+            results.All(r => r.Ok) ? BannerKind.Success : BannerKind.Error);
+    }
+
+    /// <summary>The user applied something: it replaces the paused tuning and is watched from now on.</summary>
+    void OnUserApplied(object? sender, EventArgs e) => EndPause();
+
+    void EndPause()
+    {
+        if (_pausedTuning == null && !TempGuard.Paused) return;
+        _pausedTuning = null;
+        _tempGuard.Rearm();
+        TempGuard.SetPaused(false);
+    }
+
+    void OnCoreLimitRead(object? sender, EventArgs e) => Drift.SetCoreLimit(CoreLimit.ActiveMaxMHz);
 
     void Dispatch(SampleContext ctx)
     {
@@ -249,15 +289,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             await Tuning.ReloadOffsetsAsync().ConfigureAwait(true);
             var st = _s.Settings.Current;
-            if (!st.ReapplyAfterDriverReset)
-            {
-                Banner.Show(_l.T("ui.reset.detected"), BannerKind.Warning);
-                return;
-            }
             if (AutoTune.IsRunning)
             {
                 _reapplyAfterTune = true;
                 _s.Log.Info("UI driver reset during auto-tune: profile reapply deferred until the run ends");
+                Banner.Show(_l.T("ui.reset.detected"), BannerKind.Warning);
+                return;
+            }
+            var cap = await Task.Run(() => _s.CoreLimit.Reconcile(st.ReapplyAfterDriverReset)).ConfigureAwait(true);
+            if (cap is { Ok: false }) _s.Log.Warn("UI driver reset: core clock cap not restored: " + cap.ErrorText);
+            await CoreLimit.ReloadAsync().ConfigureAwait(true);
+            // Em pausa por temperatura nada e reaplicado numa GPU quente; a retomada devolve os ajustes quando esfriar.
+            if (!st.ReapplyAfterDriverReset || _tempGuard.Paused)
+            {
                 Banner.Show(_l.T("ui.reset.detected"), BannerKind.Warning);
                 return;
             }
@@ -288,6 +332,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _ = OnDriverResetAsync();
             return;
         }
+        RefreshHardwareViews();
+    }
+
+    void RefreshHardwareViews()
+    {
         Drift.ReloadProfile();
         _ = CoreLimit.ReloadAsync();
         _ = ReloadOffsetsSafeAsync();
@@ -326,7 +375,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _s.Monitor.Interval = TimeSpan.FromSeconds(settings.RefreshSeconds);
         foreach (var tab in _tabs) tab.OnSettingsChanged(settings);
         TempGuard.Refresh();
-        if (!settings.TempGuardEnabled && TempGuard.Paused) TempGuard.ClearPaused();
+        if (!settings.TempGuardEnabled) EndPause();
         Drift.ReloadProfile();
     }
 
@@ -387,6 +436,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Update.Dispose();
         Profiles.Applied -= OnHardwareChanged;
         CoreLimit.Applied -= OnHardwareChanged;
+        CoreLimit.ActiveChanged -= OnCoreLimitRead;
+        Profiles.Applied -= OnUserApplied;
+        Tuning.Applied -= OnUserApplied;
+        AutoTune.OffsetsChanged -= OnUserApplied;
         Profiles.ProfilesChanged -= OnProfilesChanged;
         AutoTune.OffsetsChanged -= OnHardwareChanged;
         _s.Monitor.Stop();

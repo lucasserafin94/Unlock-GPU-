@@ -40,6 +40,7 @@ public sealed class DriftViewModel : ObservableObject
     bool _working;
     GpuSample? _lastSample;
     VramLockState? _lastLock;
+    uint? _activeCap;
 
     /// <summary>Creates the status bar model.</summary>
     /// <param name="localizer">Texts.</param>
@@ -102,6 +103,14 @@ public sealed class DriftViewModel : ObservableObject
         Recompute();
     }
 
+    /// <summary>Core clock cap currently applied by the app (null = none).</summary>
+    public void SetCoreLimit(uint? activeMHz)
+    {
+        if (_activeCap == activeMHz) return;
+        _activeCap = activeMHz;
+        Recompute();
+    }
+
     /// <summary>Language changed.</summary>
     public void OnLanguageChanged() => Recompute();
 
@@ -137,6 +146,12 @@ public sealed class DriftViewModel : ObservableObject
                 diffs.Add(_l.T("ui.drift.vramWantLocked", ("want", Format.Number(lv, c))));
             else if (!wantLocked && isLocked)
                 diffs.Add(_l.T("ui.drift.vramWantAuto"));
+        }
+
+        if (_profile.CoreClockMaxMHz is uint cap)
+        {
+            if (cap != 0 && _activeCap != cap) diffs.Add(_l.T("ui.drift.capWant", ("want", Format.Number(cap, c))));
+            else if (cap == 0 && _activeCap != null) diffs.Add(_l.T("ui.drift.capExtra"));
         }
 
         if (diffs.Count == 0)

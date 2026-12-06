@@ -24,6 +24,7 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
     readonly ISettingsStore _settings;
     readonly BannerViewModel _banner;
     readonly ILog _log;
+    readonly Func<bool> _canExit;
     readonly CancellationTokenSource _cts = new();
     UpdateInfo? _available;
     string _status = "";
@@ -32,8 +33,11 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
     bool _disposed;
 
     /// <summary>Creates the card.</summary>
-    public UpdateViewModel(Localizer localizer, IUpdateService updates, ISettingsStore settings, BannerViewModel banner, ILog log)
+    public UpdateViewModel(Localizer localizer, IUpdateService updates, ISettingsStore settings, BannerViewModel banner, ILog log,
+        Func<bool> canExit)
     {
+        ArgumentNullException.ThrowIfNull(canExit);
+        _canExit = canExit;
         ArgumentNullException.ThrowIfNull(localizer);
         ArgumentNullException.ThrowIfNull(updates);
         ArgumentNullException.ThrowIfNull(settings);
@@ -45,13 +49,19 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
         _banner = banner;
         _log = log;
         CheckCommand = new AsyncRelayCommand(() => CheckAsync(manual: true), () => !_busy, OnError);
-        InstallCommand = new AsyncRelayCommand(InstallAsync, () => !_busy && _available is { CanInstall: true }, OnError);
+        InstallCommand = new AsyncRelayCommand(InstallAsync, () => !_busy && CanInstall, OnError);
         OpenPageCommand = new RelayCommand(OpenPage, () => _available != null);
         _status = _l.T("ui.update.idle");
     }
 
-    /// <summary>Raised on the UI thread when the installer was started: the app must exit now.</summary>
+    /// <summary>Raised on the UI thread when a verified installer is ready: the app must exit and start <see cref="PendingInstaller"/>.</summary>
     public event EventHandler? ExitRequested;
+
+    /// <summary>Installer to start as the very last step of the exit, when no file or GPU handle is in use any more.</summary>
+    public string? PendingInstaller { get; private set; }
+
+    /// <summary>The found version has a verifiable installer and this is the installed copy.</summary>
+    public bool CanInstall => _available is { CanInstall: true } && _updates.IsInstalledCopy;
 
     /// <summary>"v4.1.0".</summary>
     public string CurrentVersionText => "v" + _updates.CurrentVersion.ToString(3);
@@ -97,7 +107,25 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
     public RelayCommand OpenPageCommand { get; }
 
     /// <summary>Starts the periodic background check (UI thread; returns immediately).</summary>
-    public void Start() => _ = LoopAsync(_cts.Token);
+    public void Start()
+    {
+        ReportFailedAttempt();
+        _ = LoopAsync(_cts.Token);
+    }
+
+    /// <summary>The app was closed to install a version and is still older than it: say so instead of failing silently.</summary>
+    void ReportFailedAttempt()
+    {
+        if (UpdateService.ParseVersion(_settings.Current.UpdateAttempt) is not { } attempted) return;
+        if (attempted <= _updates.CurrentVersion)
+        {
+            _settings.Save(_settings.Current with { UpdateAttempt = null });
+            return;
+        }
+        _log.Warn($"UPDATE to {attempted} did not complete (still {_updates.CurrentVersion})");
+        Status = _l.T("ui.update.attemptFailed", ("version", "v" + attempted.ToString(3)));
+        _banner.Show(Status, BannerKind.Warning);
+    }
 
     /// <summary>Settings were saved elsewhere: refresh the switches.</summary>
     public void OnSettingsChanged() => OnPropertiesChanged(nameof(CheckForUpdates), nameof(AutoInstallUpdates));
@@ -143,7 +171,7 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
 
         bool isNew = found != null && found.Version != _available?.Version;
         _available = found;
-        OnPropertiesChanged(nameof(HasUpdate), nameof(InstallText));
+        OnPropertiesChanged(nameof(HasUpdate), nameof(CanInstall), nameof(InstallText));
         InstallCommand.RaiseCanExecuteChanged();
         OpenPageCommand.RaiseCanExecuteChanged();
 
@@ -154,7 +182,9 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
             return;
         }
         Status = FoundText(found);
-        if (!manual && _settings.Current.AutoInstallUpdates && found.CanInstall)
+        // Uma versao cuja instalacao ja falhou nao e tentada sozinha de novo (senao o app fecharia e abriria em ciclo).
+        bool failedBefore = UpdateService.ParseVersion(_settings.Current.UpdateAttempt) == found.Version;
+        if (!manual && _settings.Current.AutoInstallUpdates && CanInstall && !failedBefore && _canExit())
         {
             await InstallAsync().ConfigureAwait(true);
             return;
@@ -162,14 +192,14 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
         if (manual || isNew) _banner.Show(Status, BannerKind.Info);
     }
 
-    string FoundText(UpdateInfo u) => u.CanInstall
-        ? _l.T("ui.update.found", ("version", "v" + u.Version.ToString(3)))
-        : _l.T("ui.update.foundNoInstaller", ("version", "v" + u.Version.ToString(3)));
+    string FoundText(UpdateInfo u) => _l.T(
+        !u.CanInstall ? "ui.update.foundNoInstaller" : !_updates.IsInstalledCopy ? "ui.update.foundPortable" : "ui.update.found",
+        ("version", "v" + u.Version.ToString(3)));
 
     async Task InstallAsync()
     {
         var update = _available;
-        if (update is not { CanInstall: true }) return;
+        if (update == null || !CanInstall || !ExitAllowed()) return;
         Busy = true;
         Progress = 0;
         try
@@ -180,19 +210,29 @@ public sealed class UpdateViewModel : ObservableObject, IDisposable
                 Status = _l.T("ui.update.downloading", ("percent", (p * 100).ToString("0", CultureInfo.CurrentCulture)));
             });
             string file = await _updates.DownloadAsync(update, progress, _cts.Token).ConfigureAwait(true);
+            if (!ExitAllowed()) return;   // um ajuste automatico comecou durante o download
             Status = _l.T("ui.update.installing", ("version", "v" + update.Version.ToString(3)));
             _banner.Show(Status, BannerKind.Info);
-            await Task.Run(() => _updates.LaunchInstaller(file)).ConfigureAwait(true);
+            _settings.Save(_settings.Current with { UpdateAttempt = update.Version.ToString(3) });
+            PendingInstaller = file;
             ExitRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException
-                                       or UnauthorizedAccessException or System.ComponentModel.Win32Exception or TaskCanceledException)
+                                       or UnauthorizedAccessException or System.ComponentModel.Win32Exception or TaskCanceledException or TimeoutException)
         {
             _log.Warn("UPDATE install failed: " + ex.Message);
             Status = _l.T("ui.update.failed", ("error", ex.Message));
             _banner.Show(Status, BannerKind.Error);
         }
         finally { Busy = false; }
+    }
+
+    bool ExitAllowed()
+    {
+        if (_canExit()) return true;
+        Status = _l.T("ui.update.busyTune");
+        _banner.Show(Status, BannerKind.Warning);
+        return false;
     }
 
     void OpenPage()

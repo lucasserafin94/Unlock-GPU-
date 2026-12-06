@@ -49,18 +49,18 @@ O problema é que **muitos notebooks não deixam a placa chegar perto desse teto
 | Clocks de fábrica conservadores | **offsets de núcleo e memória** dentro da faixa que o driver aceita, com ajuste automático que mede o ganho real |
 | Ajustes que somem sozinhos | perfis aplicados ao entrar no Windows e reaplicados depois de um reinício do driver |
 
-> **Até onde ele vai:** o Unlock GPU leva a placa até o teto que ela mesma informa e tira o máximo de desempenho dentro dele. No caminho padrão ele **não ultrapassa** o limite gravado na vBIOS pela NVIDIA e pelo fabricante, porque isso exige modificar firmware e coloca o hardware em risco. Quando você quer ir além, existe um recurso de primeira classe: o **kit de offset da vBIOS (aba ROM)** grava os slots `romOverrideXX` na chave de classe do driver e reinicia a placa em quente — elevando o próprio teto, de 175 W para 250 W numa RTX 5090 Laptop (detalhes em [docs/AUDIT-CONCORRENCIA.md](docs/AUDIT-CONCORRENCIA.md)).
+> **Até onde ele vai:** o Unlock GPU leva a placa até o teto que ela mesma informa e tira o máximo de desempenho dentro dele. Ele **não ultrapassa** o limite gravado na vBIOS pela NVIDIA e pelo fabricante, porque isso coloca o hardware em risco.
 
 O controle de modo e TGP começa pelos notebooks **Tongfang/Uniwill** (PCSpecialist, XMG, TUXEDO, Eluktronics e outros), pela mesma interface que o painel do fabricante usa. Outras marcas vêm em seguida.
 
 ## Download
 
-Baixe a versão mais recente na [página de releases](https://github.com/lucasserafin94/Unlock-GPU-/releases):
+Este código é a edição sem o kit de vBIOS (branch `unlock-gpu-sem-kit`). As [releases](https://github.com/lucasserafin94/Unlock-GPU-/releases) até a v4.3.2 saem do branch `main`, que inclui o kit. Enquanto esta edição não tiver uma release própria, [compile o código](#compilar). Cada release traz:
 
-- **Instalador** (`UnlockGPU-Setup-*.exe`): instala em *Program Files*, cria atalhos e desinstalador.
+- **Instalador** (`UnlockGPU-SemKit-Setup-*.exe`): instala em *Program Files*, cria atalhos e desinstalador.
 - **Portable** (zip): extraia onde quiser e rode o `UnlockGPU.exe`.
 
-O app pede administrador ao abrir (a NVIDIA exige para aplicar ajustes). Os dados ficam em `%LOCALAPPDATA%\UnlockGPU`, as gravações de sessão em `Documentos\UnlockGPU\sessions` — nada é gravado na pasta do programa.
+O app pede administrador ao abrir (a NVIDIA exige para aplicar ajustes). Os dados ficam em `%LOCALAPPDATA%\UnlockGPU-SemKit`, as gravações de sessão em `Documentos\UnlockGPU\sessions` — nada é gravado na pasta do programa.
 
 ## Como funciona
 
@@ -76,7 +76,7 @@ O app conversa com a GPU **só por interfaces públicas**:
 | **D3D11** | parte do Windows | benchmark embutido e teste de memória de vídeo |
 | **WMI do fabricante** | a interface que o próprio painel do fabricante usa, documentada no kernel Linux | ler e gravar o modo de desempenho, o TGP configurável e o Dynamic Boost em notebooks Tongfang/Uniwill |
 
-No caminho padrão ele **não** modifica a vBIOS, **não** grava valores escondidos no registro do driver e **não** passa do limite que a própria placa informa — exceto o kit de offset da vBIOS (aba ROM; código em `app/UnlockGpu.Core/Patch`), que grava os slots `romOverrideXX` na chave de classe do driver e reinicia a placa em quente, documentado em [docs/AUDIT-CONCORRENCIA.md](docs/AUDIT-CONCORRENCIA.md). As faixas de cada controle vêm sempre do driver, nunca de números fixos no código.
+Ele **não** modifica a vBIOS, **não** grava valores escondidos no registro do driver e **não** passa do limite que a própria placa informa. As faixas de cada controle vêm sempre do driver, nunca de números fixos no código.
 
 ### O ciclo de cada ajuste
 
@@ -141,7 +141,10 @@ Se o teste for cancelado, o driver reiniciar ou algo falhar, o offset original �
 | Backup e restauração dos valores | ✅ |
 | Ícone na bandeja e cor de destaque | ✅ |
 | Modo, TGP configurável e Dynamic Boost no máximo da placa (Tongfang/Uniwill): leitura e gravação | ✅ |
-| Kit de offset da vBIOS (romOverride): eleva o teto de 175 W para 250 W (aba ROM) | ✅ |
+| Limite do clock do núcleo (undervolt junto com um offset positivo) | ✅ |
+| Proteção por temperatura: pausa os ajustes e reaplica o perfil quando esfria | ✅ |
+| Barra de estado: a GPU confere com o perfil ativo? | ✅ |
+| Atualização automática pelo GitHub | ✅ |
 | Instalador | ✅ |
 
 ✅ pronto · 🚧 em construção · 🔜 planejado
@@ -161,7 +164,7 @@ O idioma segue o do Windows e pode ser trocado no app, sem reiniciar.
 ## Compilar
 
 ```powershell
-git clone https://github.com/lucasserafin94/Unlock-GPU-.git
+git clone -b unlock-gpu-sem-kit https://github.com/lucasserafin94/Unlock-GPU-.git
 cd Unlock-GPU-
 dotnet build UnlockGPU.slnx -c Release
 ```
@@ -171,13 +174,13 @@ Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download). O projeto não 
 ## Segurança
 
 - Use por sua conta e risco. Overclock pode causar instabilidade, travamentos e falhas na imagem.
-- O app nunca passa dos limites que o driver informa e sempre lê de volta o que aplicou.
+- O app nunca passa dos limites que o driver informa e lê de volta o que aplicou. A exceção é o limite do clock do núcleo: a NVML não tem leitura para ele, então o app guarda o que o driver aceitou.
 - Tudo o que ele aplica some quando o driver reinicia; ao reiniciar o Windows, a GPU volta ao padrão, a menos que você ative a aplicação automática de um perfil.
 - Se o notebook desligar sozinho ou mostrar erros de hardware, o alerta de estabilidade avisa e você pode voltar tudo ao padrão com um clique.
 
 ## Roteiro
 
-1. ✅ Versão 4 em C#: tudo da tabela acima, incluindo o kit de offset da vBIOS e o instalador.
+1. ✅ Versão 4 em C#: tudo da tabela acima, incluindo o instalador.
 2. Modo, TGP configurável e Dynamic Boost nas outras marcas, pelas interfaces documentadas de cada uma.
 3. Comparação de eficiência (FPS por watt) entre perfis.
 
@@ -187,16 +190,17 @@ Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download). O projeto não 
 
 ## English
 
-**Unlock GPU** is a free Windows app that **unlocks the untapped potential of your laptop's NVIDIA GPU**. Many laptops ship running the GPU well below its rated maximum (silent or balanced vendor modes, configurable TGP or Dynamic Boost turned down). Unlock GPU shows exactly what is holding the card back, raises the vendor mode and configurable TGP up to the card's own ceiling on supported laptops (Tongfang/Uniwill first), and tunes clocks within the driver's range. By default it never goes beyond the limit stored in the vBIOS; when you want more, the built-in **vBIOS offset kit (ROM tab)** writes the `romOverrideXX` slots to the driver's class key and hot-restarts the card, raising the ceiling itself from 175 W to 250 W on an RTX 5090 Laptop (see [docs/AUDIT-CONCORRENCIA.md](docs/AUDIT-CONCORRENCIA.md)).
+**Unlock GPU** is a free Windows app that **unlocks the untapped potential of your laptop's NVIDIA GPU**. Many laptops ship running the GPU well below its rated maximum (silent or balanced vendor modes, configurable TGP or Dynamic Boost turned down). Unlock GPU shows exactly what is holding the card back, raises the vendor mode and configurable TGP up to the card's own ceiling on supported laptops (Tongfang/Uniwill first), and tunes clocks within the driver's range. It never goes beyond the limit stored in the vBIOS.
 
 - **Live monitor** of power (now and average), core, SM and memory clocks, VRAM use, P-state, temperature and utilisation, with every clock-limit reason shown as a readable tag ("power limited", "thermal", "power brake").
 - **Core and memory offsets** within the range the driver reports, each one **read back from the hardware** and confirmed.
 - **Auto-tune**: raises the offset step by step, scores each step with a built-in D3D11 benchmark and a VRAM test, and always falls back to the last good value.
-- **VRAM clock lock**, session recording, profiles, startup apply, stability alerts and backup.
+- **Core clock limit** (an undervolt when combined with a positive offset) and **temperature protection** that pauses tuning and reapplies the profile once the GPU cools down.
+- **VRAM clock lock**, session recording, profiles, startup apply, stability alerts, backup and automatic updates.
 - **8 languages**: Portuguese, English, Spanish, Italian, French, German, Russian and Japanese.
 
-It only uses public interfaces (NVIDIA NVML, Direct3D 11, the vendor's documented WMI). By default it does not modify the vBIOS or write hidden driver registry values — except for the built-in vBIOS offset kit (ROM tab) — and never goes beyond the limits the card reports.
+It only uses public interfaces (NVIDIA NVML, Direct3D 11, the vendor's documented WMI). It does not modify the vBIOS, does not write hidden driver registry values and never goes beyond the limits the card reports.
 
-**Download**: latest version on the [releases page](https://github.com/lucasserafin94/Unlock-GPU-/releases) (installer or portable zip).
+**Download**: this is the edition without the vBIOS kit (branch `unlock-gpu-sem-kit`). [Releases](https://github.com/lucasserafin94/Unlock-GPU-/releases) up to v4.3.2 are built from `main`, which includes the kit; until this edition has its own release, build it from source.
 
 Use at your own risk: overclocking can cause instability.

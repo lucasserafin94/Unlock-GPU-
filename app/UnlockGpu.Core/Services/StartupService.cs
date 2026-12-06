@@ -13,7 +13,7 @@ namespace UnlockGpu.Core.Services;
 public sealed class StartupService : IStartupService
 {
     /// <summary>Task name in Task Scheduler (root folder).</summary>
-    public const string TaskName = "UnlockGPU";
+    public const string TaskName = "UnlockGPU-SemKit";
     static readonly XNamespace Ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
     static readonly TimeSpan SchtasksTimeout = TimeSpan.FromSeconds(20);
 

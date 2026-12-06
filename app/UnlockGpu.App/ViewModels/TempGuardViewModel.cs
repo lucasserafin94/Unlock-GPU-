@@ -13,7 +13,6 @@ public sealed class TempGuardViewModel : ObservableObject
     string _limitText;
     bool _limitInvalid;
     bool _paused;
-    string? _pausedProfile;
 
     /// <summary>Creates the card.</summary>
     public TempGuardViewModel(Localizer localizer, ISettingsStore settings)
@@ -32,7 +31,7 @@ public sealed class TempGuardViewModel : ObservableObject
         set { if (value != _settings.Current.TempGuardEnabled) { _settings.Save(_settings.Current with { TempGuardEnabled = value }); OnPropertiesChanged(nameof(Enabled), nameof(StatusText)); } }
     }
 
-    /// <summary>Reapply the profile after cooling down.</summary>
+    /// <summary>Put the paused tuning back after cooling down.</summary>
     public bool Resume
     {
         get => _settings.Current.TempGuardResume;
@@ -66,28 +65,18 @@ public sealed class TempGuardViewModel : ObservableObject
 
     /// <summary>Current state.</summary>
     public string StatusText => !Enabled ? _l.T("ui.tempGuard.off")
-        : _paused ? _l.T("ui.tempGuard.statusPaused", ("resume", _settings.Current.TempGuardLimitC - TemperatureGuard.ResumeMarginC))
-        : _l.T("ui.tempGuard.statusWatching", ("limit", _settings.Current.TempGuardLimitC));
+        : _paused ? _l.T("ui.tempGuard.statusPaused", ("resume", Limit - TemperatureGuard.ResumeMarginC))
+        : _l.T("ui.tempGuard.statusWatching", ("limit", Limit));
+
+    uint Limit => Math.Clamp(_settings.Current.TempGuardLimitC, TemperatureGuard.MinLimitC, TemperatureGuard.MaxLimitC);
 
     /// <summary>True while tuning is paused.</summary>
     public bool Paused => _paused;
 
-    /// <summary>Profile to reapply after cooling (remembered when the guard tripped).</summary>
-    public string? PausedProfile => _pausedProfile;
-
-    /// <summary>The guard tripped; <paramref name="profile"/> is what was active.</summary>
-    public void SetPaused(string? profile)
+    /// <summary>Tuning was paused, or is being watched again.</summary>
+    public void SetPaused(bool paused)
     {
-        _paused = true;
-        _pausedProfile = profile;
-        OnPropertiesChanged(nameof(Paused), nameof(StatusText));
-    }
-
-    /// <summary>The guard resumed or was switched off.</summary>
-    public void ClearPaused()
-    {
-        _paused = false;
-        _pausedProfile = null;
+        _paused = paused;
         OnPropertiesChanged(nameof(Paused), nameof(StatusText));
     }
 

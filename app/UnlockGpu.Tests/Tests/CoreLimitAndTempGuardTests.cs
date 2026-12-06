@@ -90,13 +90,64 @@ public sealed class CoreLimitTests : TempDirTest
         Check.Equal(1, _gpu.CoreResetCalls);
     }
 
+    ProfileApplier Applier(CoreClockLimitService core) => new(_gpu, new OffsetService(_gpu, Log), new VramLockService(_gpu, Paths, Log),
+        new PowerService(_gpu, Paths, Log), Log, core);
+
     [Test]
-    public void Reset_WithoutActiveLimit_DoesNotTouchCoreClock()
+    public void Reset_AlwaysAsksTheDriver_ButReportsOnlyARecordedLimit()
     {
-        var applier = new ProfileApplier(_gpu, new OffsetService(_gpu, Log), new VramLockService(_gpu, Paths, Log),
-            new PowerService(_gpu, Paths, Log), Log, Create());
-        Check.Equal(2, applier.ResetToDefaults().Count);
-        Check.Equal(0, _gpu.CoreResetCalls);
+        // The state can be lost while the cap is still in the driver; a laptop without support must not show an error.
+        Check.Equal(2, Applier(Create()).ResetToDefaults().Count);
+        Check.Equal(1, _gpu.CoreResetCalls);
+    }
+
+    [Test]
+    public void ProfileSavedWithoutLimit_RemovesTheLimitOfAnotherProfile()
+    {
+        var core = Create();
+        var applier = Applier(core);
+        var plain = applier.Capture("plain");
+        Check.Equal(0u, plain.CoreClockMaxMHz);
+        Check.True(core.Limit(2400).Ok);
+        Check.True(applier.Apply(plain).All(r => r.Ok));
+        Check.Equal((uint?)null, core.ActiveMaxMHz);
+    }
+
+    [Test]
+    public void FailedLimit_KeepsThePositiveOffsetOut()
+    {
+        _gpu.CoreLockRc = 3;
+        var results = Applier(Create()).Apply(new Profile { Name = "uv", CoreOffsetMHz = 200, MemOffsetMHz = 500, CoreClockMaxMHz = 2400 });
+        Check.False(results.All(r => r.Ok));
+        Check.Equal(0, _gpu.GetOffset(ClockDomain.Core)!.CurrentMHz);
+        Check.Equal(500, _gpu.GetOffset(ClockDomain.Memory)!.CurrentMHz);
+    }
+
+    [Test]
+    public void Pause_RemovesWhatHeats_AndKeepsWhatCools()
+    {
+        var core = Create();
+        Check.True(core.Limit(2400).Ok);
+        _gpu.ForceOffset(ClockDomain.Core, -100);
+        _gpu.ForceOffset(ClockDomain.Memory, 1500);
+        Check.True(Applier(core).PauseTuning().All(r => r.Ok));
+        Check.Equal(-100, _gpu.GetOffset(ClockDomain.Core)!.CurrentMHz);
+        Check.Equal(0, _gpu.GetOffset(ClockDomain.Memory)!.CurrentMHz);
+        Check.Equal(1, _gpu.ResetCalls);
+        Check.Equal(2400u, core.ActiveMaxMHz);
+    }
+
+    [Test]
+    public void DriverReset_ReappliesOrForgetsTheLimit()
+    {
+        var core = Create();
+        Check.True(core.Reconcile(reapply: true) == null, "nothing to reconcile");
+        Check.True(core.Limit(2400).Ok);
+        Check.True(core.Reconcile(reapply: true)!.Ok);
+        Check.Equal(2, _gpu.CoreLockCalls);
+        _gpu.CoreLockRc = 3;
+        Check.False(core.Reconcile(reapply: true)!.Ok);
+        Check.Equal((uint?)null, core.ActiveMaxMHz);   // refused: no longer shown as active
     }
 }
 
@@ -137,18 +188,30 @@ public sealed class TemperatureGuardTests
     }
 
     [Test]
-    public void WithoutResume_RearmsSilently_AndDisablingClearsPause()
+    public void WithoutResume_OnlyRearms_AndDisablingClearsPause()
     {
         var g = new TemperatureGuard();
         for (int i = 0; i < 3; i++) g.Feed(At(i * 2, 90), true, 85, false);
         Check.Equal(TempGuardAction.None, g.Feed(At(10, 60), true, 85, false));
-        Check.Equal(TempGuardAction.None, g.Feed(At(80, 60), true, 85, false));
+        Check.Equal(TempGuardAction.Rearmed, g.Feed(At(80, 60), true, 85, false));
         Check.False(g.Paused);
 
         for (int i = 0; i < 3; i++) g.Feed(At(100 + i * 2, 90), true, 85, true);
         Check.True(g.Paused);
         Check.Equal(TempGuardAction.None, g.Feed(At(110, 90), false, 85, true));
         Check.False(g.Paused);
+    }
+
+    [Test]
+    public void Rearm_LetsAHotGpuTripAgain()
+    {
+        var g = new TemperatureGuard();
+        for (int i = 0; i < 3; i++) g.Feed(At(i * 2, 90), true, 85, true);
+        g.Rearm();
+        Check.False(g.Paused);
+        g.Feed(At(10, 90), true, 85, true);
+        g.Feed(At(12, 90), true, 85, true);
+        Check.Equal(TempGuardAction.Trip, g.Feed(At(14, 90), true, 85, true));
     }
 
     [Test]

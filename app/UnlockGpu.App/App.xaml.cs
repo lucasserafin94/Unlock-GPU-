@@ -126,7 +126,7 @@ public partial class App : Application
         if (b.IsVisible) _tray?.Notify(b.Text, b.Kind);
     }
 
-    // O instalador da versao nova foi iniciado: fecha o app para ele poder substituir o exe (ele reabre o app depois).
+    // A versao nova foi baixada e conferida: fecha o app; o OnExit inicia o instalador.
     void OnUpdateExitRequested(object? sender, EventArgs e) => ExitApp();
 
     void ShowWindow()
@@ -165,6 +165,12 @@ public partial class App : Application
         _services?.Dispose();
         _instance?.Dispose();
         _log?.Info("UI exit");
+        // Por ultimo, com a GPU restaurada e os arquivos soltos: o instalador substitui o exe e reabre o app.
+        if (_vm?.Update.PendingInstaller is { } installer)
+        {
+            try { _services?.Updates.LaunchInstaller(installer); }
+            catch (Exception ex) { _log?.Error("Update installer", ex); }
+        }
         base.OnExit(e);
     }
 

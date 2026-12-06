@@ -44,7 +44,7 @@ public sealed class AppServices : IDisposable
         _recorder = new SessionRecorder(paths, log);
         Stability = new StabilityMonitor(log, new WindowsSystemEventSource());
         Startup = new StartupService(log);
-        Updates = new UpdateService(paths, log);
+        Updates = new UpdateService(log);
         Backup = new BackupService(paths, settings, Profiles, Applier);
         Tuner = new AutoTuner(_gpu, Offsets, new D3D11Benchmark(log), new D3D11VramTester(log), log, WriteGate);
         _oem = UniwillOemPowerService.CreateDefault(log);

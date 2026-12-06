@@ -148,7 +148,8 @@
                     <ProgressBar Height="4" Margin="0,6,0,0" Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}"
                                  Visibility="{Binding Busy, Converter={StaticResource BoolToVis}}"/>
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Visibility="{Binding HasUpdate, Converter={StaticResource BoolToVis}}">
-                        <Button Content="{Binding InstallText}" Command="{Binding InstallCommand}" Style="{StaticResource AccentButton}" Margin="0,0,8,0"/>
+                        <Button Content="{Binding InstallText}" Command="{Binding InstallCommand}" Style="{StaticResource AccentButton}" Margin="0,0,8,0"
+                                Visibility="{Binding CanInstall, Converter={StaticResource BoolToVis}}"/>
                         <Button Content="{l:Tr ui.update.openPage}" Command="{Binding OpenPageCommand}"/>
                     </StackPanel>
                     <CheckBox Style="{StaticResource Switch}" Content="{l:Tr ui.update.autoCheck}" IsChecked="{Binding CheckForUpdates}" Margin="0,10,0,0"/>

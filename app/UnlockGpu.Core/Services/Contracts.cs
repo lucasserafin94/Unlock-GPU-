@@ -25,6 +25,7 @@ public sealed record AppSettings
     public bool ReapplyAfterDriverReset { get; init; } = true;
     public int GraphMinutes { get; init; } = 3;
     public bool CheckForUpdates { get; init; } = true;       // procurar versao nova no GitHub ao abrir e a cada 12 h
+    public string? UpdateAttempt { get; init; }              // versao cuja instalacao foi iniciada (para avisar se falhou)
     public bool AutoInstallUpdates { get; init; }           // instalar sozinho quando achar (senao so avisa)
     public bool TempGuardEnabled { get; init; }             // protecao por temperatura (pausa os ajustes)
     public uint TempGuardLimitC { get; init; } = 85;        // temperatura de pausa (50-95 C)
@@ -67,6 +68,9 @@ public interface IProfileApplier
     Profile Capture(string name);
     /// <summary>Volta tudo ao padrao do driver: offsets 0, VRAM destravada (limite nao e alterado).</summary>
     IReadOnlyList<ApplyResult> ResetToDefaults();
+    /// <summary>Pausa por temperatura: zera offsets positivos e destrava a VRAM. Offsets negativos e o limite do nucleo ficam,
+    /// porque eles esfriam a GPU.</summary>
+    IReadOnlyList<ApplyResult> PauseTuning();
 }
 
 // ---------- monitor ----------

@@ -72,7 +72,7 @@ public sealed class TrayIcon : IDisposable
 
     void BuildMenu()
     {
-        foreach (Forms.ToolStripItem old in _menu.Items) old.Dispose();
+        DisposeItems();
         _menu.Items.Clear();
         var open = new Forms.ToolStripMenuItem(_l.T("ui.tray.open"), null, (_, _) => _actions.Open()) { Font = _bold };
         _menu.Items.Add(open);
@@ -90,6 +90,12 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(new Forms.ToolStripMenuItem(_l.T("ui.tray.reset"), null, async (_, _) => await RunAsync(_actions.ResetDefaults).ConfigureAwait(true)));
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(new Forms.ToolStripMenuItem(_l.T("ui.tray.exit"), null, (_, _) => _actions.Exit()));
+    }
+
+    // Descartar um item o tira do menu: percorre uma copia, senao a enumeracao lanca excecao.
+    void DisposeItems()
+    {
+        foreach (var item in _menu.Items.Cast<Forms.ToolStripItem>().ToArray()) item.Dispose();
     }
 
     async Task RunAsync(Func<Task> action)
@@ -129,7 +135,7 @@ public sealed class TrayIcon : IDisposable
         _disposed = true;
         _icon.Visible = false;
         _icon.Dispose();
-        foreach (Forms.ToolStripItem item in _menu.Items) item.Dispose();
+        DisposeItems();
         _menu.Dispose();
         _bold.Dispose();
         _image.Dispose();

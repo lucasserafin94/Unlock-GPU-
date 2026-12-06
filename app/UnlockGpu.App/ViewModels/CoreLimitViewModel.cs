@@ -29,12 +29,17 @@ public sealed class CoreLimitViewModel : ObservableObject
         _banner = banner;
         void OnError(Exception ex) => _banner.Show(ResultText.Exception(_l, ex), BannerKind.Error);
         ApplyCommand = new AsyncRelayCommand(ApplyAsync, () => _available, OnError);
-        RemoveCommand = new AsyncRelayCommand(RemoveAsync, () => _available && _active != null, OnError);
+        RemoveCommand = new AsyncRelayCommand(RemoveAsync, () => _available, OnError);
     }
 
     /// <summary>Raised after the limit changed (other tabs re-read the hardware).</summary>
     public event EventHandler? Applied;
 
+    /// <summary>Raised whenever <see cref="ActiveMaxMHz"/> was read again.</summary>
+    public event EventHandler? ActiveChanged;
+
+    /// <summary>Cap applied by the app, or null.</summary>
+    public uint? ActiveMaxMHz => _active;
     /// <summary>True when the driver reported a range.</summary>
     public bool Available { get => _available; private set => SetProperty(ref _available, value); }
     /// <summary>Lowest selectable cap.</summary>
@@ -82,7 +87,11 @@ public sealed class CoreLimitViewModel : ObservableObject
     /// <summary>Profile applied or reset elsewhere: re-read what is active.</summary>
     public async Task ReloadAsync()
     {
-        _active = await Task.Run(() => _service.ActiveMaxMHz).ConfigureAwait(true);
+        uint? active = await Task.Run(() => _service.ActiveMaxMHz).ConfigureAwait(true);
+        // O slider acompanha um limite mudado por perfil ou reset, sem apagar o que o usuario esta arrastando.
+        bool changed = active != _active;
+        _active = active;
+        if (changed && _available) Value = active ?? _max;
         Refresh();
     }
 
@@ -112,5 +121,6 @@ public sealed class CoreLimitViewModel : ObservableObject
         OnPropertiesChanged(nameof(StateText), nameof(ValueText));
         ApplyCommand.RaiseCanExecuteChanged();
         RemoveCommand.RaiseCanExecuteChanged();
+        ActiveChanged?.Invoke(this, EventArgs.Empty);
     }
 }

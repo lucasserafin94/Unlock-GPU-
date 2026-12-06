@@ -5,7 +5,7 @@ using UnlockGpu.Core.Nvml;
 namespace UnlockGpu.Core.Services;
 
 /// <summary>
-/// Applies whole profiles in a fixed order: offsets, VRAM lock, power limit. Items that are null in the profile are
+/// Applies whole profiles in a fixed order: core clock cap, offsets, VRAM lock, power limit. Items that are null in the profile are
 /// left untouched; one <see cref="ApplyResult"/> per item that was applied.
 /// </summary>
 public sealed class ProfileApplier : IProfileApplier
@@ -39,14 +39,23 @@ public sealed class ProfileApplier : IProfileApplier
     {
         ArgumentNullException.ThrowIfNull(profile);
         var results = new List<ApplyResult>();
+        // O limite entra antes do offset: um offset positivo pode ter sido testado so com o clock limitado. Se o
+        // limite falhar, o nucleo nao sobe.
+        bool capFailed = false;
+        if (profile.CoreClockMaxMHz is uint cap and > 0 && _coreLimit != null)
+        {
+            var limited = _coreLimit.Limit(cap);
+            capFailed = !limited.Ok;
+            results.Add(limited);
+        }
         if (profile.CoreOffsetMHz is not null || profile.MemOffsetMHz is not null)
         {
             int core = profile.CoreOffsetMHz ?? _offsets.Get(ClockDomain.Core)?.CurrentMHz ?? 0;
             int mem = profile.MemOffsetMHz ?? _offsets.Get(ClockDomain.Memory)?.CurrentMHz ?? 0;
+            if (capFailed && core > 0) core = 0;
             results.Add(_offsets.Apply(core, mem));
         }
-        if (profile.CoreClockMaxMHz is uint cap && _coreLimit != null)
-            results.Add(cap == 0 ? _coreLimit.Remove() : _coreLimit.Limit(cap));
+        if (profile.CoreClockMaxMHz == 0) RemoveCoreLimit(results);
         if (profile.VramLockMHz is uint level)
             results.Add(level == 0 ? _vram.Unlock() : _vram.Lock(level));
         if (profile.PowerLimitW is double watts)
@@ -86,7 +95,8 @@ public sealed class ProfileApplier : IProfileApplier
             MemOffsetMHz = mem?.CurrentMHz,
             VramLockMHz = lockMHz,
             PowerLimitW = limit,
-            CoreClockMaxMHz = _coreLimit?.ActiveMaxMHz,
+            // Sem limite ativo guarda 0 (tirar), para que trocar de um perfil com limite para este realmente o tire.
+            CoreClockMaxMHz = _coreLimit?.Range == null ? null : _coreLimit.ActiveMaxMHz ?? 0,
             Saved = DateTime.Now,
         };
     }
@@ -95,8 +105,30 @@ public sealed class ProfileApplier : IProfileApplier
     public IReadOnlyList<ApplyResult> ResetToDefaults()
     {
         var results = new List<ApplyResult> { _offsets.Apply(0, 0), _vram.Unlock() };
-        if (_coreLimit?.ActiveMaxMHz != null) results.Add(_coreLimit.Remove());
+        RemoveCoreLimit(results);
         _log.Info($"RESET to defaults: {results.Count(r => r.Ok)}/{results.Count} ok");
         return results;
+    }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<ApplyResult> PauseTuning()
+    {
+        int core = Math.Min(_offsets.Get(ClockDomain.Core)?.CurrentMHz ?? 0, 0);
+        int mem = Math.Min(_offsets.Get(ClockDomain.Memory)?.CurrentMHz ?? 0, 0);
+        var results = new List<ApplyResult> { _offsets.Apply(core, mem), _vram.Unlock() };
+        _log.Info($"PAUSE tuning: {results.Count(r => r.Ok)}/{results.Count} ok");
+        return results;
+    }
+
+    /// <summary>
+    /// Always asks the driver, because the recorded state can be lost (clock change, unwritable file) while the cap is
+    /// still there. Without a recorded cap a refusal is not an error: many laptops do not support the call.
+    /// </summary>
+    void RemoveCoreLimit(List<ApplyResult> results)
+    {
+        if (_coreLimit == null) return;
+        bool recorded = _coreLimit.ActiveMaxMHz != null;
+        var r = _coreLimit.Remove();
+        if (recorded) results.Add(r);
     }
 }

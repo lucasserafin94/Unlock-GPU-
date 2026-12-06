@@ -283,7 +283,7 @@ public sealed class TuningViewModel : TabViewModel
         ArgumentNullException.ThrowIfNull(context);
         if (context.Info != null && !Equals(context.Info, _info))
         {
-            // The power range can change at runtime (the vBIOS kit's hot restart lifts MaxLimitW): re-derive it from
+            // The power range can change at runtime (driver reinstall, another tool): re-derive it from
             // every new info; SetProperty only notifies when a value actually changes.
             _info = context.Info;
             ApplyPowerRange();
@@ -336,6 +336,9 @@ public sealed class TuningViewModel : TabViewModel
 
     // ---------------- actions ----------------
 
+    /// <summary>Raised after the user changed offsets or the VRAM lock here.</summary>
+    public event EventHandler? Applied;
+
     async Task ApplyOffsetsAsync()
     {
         int core = _coreAvailable ? (int)_coreOffset : _coreCurrent ?? 0;
@@ -343,6 +346,7 @@ public sealed class TuningViewModel : TabViewModel
         var result = await Task.Run(() => _offsets.Apply(core, mem)).ConfigureAwait(true);
         ReadBack.Show(ResultText.Describe(L, result), result.Ok ? BannerKind.Success : BannerKind.Error);
         await ReloadOffsetsAsync().ConfigureAwait(true);
+        if (result.Ok) Applied?.Invoke(this, EventArgs.Empty);
     }
 
     async Task ResetOffsetsAsync()
@@ -350,6 +354,7 @@ public sealed class TuningViewModel : TabViewModel
         var result = await Task.Run(() => _offsets.Apply(0, 0)).ConfigureAwait(true);
         ReadBack.Show(ResultText.Describe(L, result), result.Ok ? BannerKind.Success : BannerKind.Error);
         await ReloadOffsetsAsync().ConfigureAwait(true);
+        if (result.Ok) Applied?.Invoke(this, EventArgs.Empty);
     }
 
     async Task ApplyPowerAsync()
@@ -384,6 +389,7 @@ public sealed class TuningViewModel : TabViewModel
                 OnPropertyChanged(nameof(LockEnabled));
             }
             _lockInitialized = true;
+            if (result.Ok) Applied?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {

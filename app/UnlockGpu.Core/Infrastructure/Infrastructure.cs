@@ -17,7 +17,7 @@ public sealed class AppPaths
 
     public AppPaths(string? root = null)
     {
-        DataDir = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UnlockGPU");
+        DataDir = root ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UnlockGPU-SemKit");
         SessionsDir = root != null ? Path.Combine(root, "sessions")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "UnlockGPU", "sessions");
         ProfilesDir = Path.Combine(DataDir, "profiles");
