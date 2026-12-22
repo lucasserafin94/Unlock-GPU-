@@ -31,9 +31,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     Health _health = Health.Good;
     string _healthText = "";
     bool _disposed;
-    // A driver reset seen while the auto-tuner runs: the profile is reapplied only after the tuner has finished
-    // (and restored or applied its offset), so the two never write offsets over each other mid-run.
-    bool _reapplyAfterTune;
+    // A driver reset seen while the auto-tuner or a power measurement runs: the profile is reapplied only after the run
+    // has ended (and the tuner restored or applied its offset), so the two never write over each other.
+    bool _reapplyWhenFree;
+    // The GPU cooled down while busy: the paused tuning goes back when the run ends.
+    bool _resumeWhenFree;
+    bool _resuming;
+    long _firmwareReadAt = Environment.TickCount64;
+    /// <summary>How old the firmware snapshot may get while the active profile is compared with it (ms).</summary>
+    const long FirmwareMaxAgeMs = 60_000;
 
     /// <summary>Creates the shell and all tabs.</summary>
     public MainViewModel(AppServices services, Localizer localizer, IUiDispatcher ui, IDialogService dialogs, ThemeManager theme)
@@ -54,13 +60,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Sessions = new SessionsViewModel(localizer, services.Recorder, dialogs, services.Paths, Banner);
         Profiles = new ProfilesViewModel(localizer, services.Profiles, services.Applier, services.Backup,
             services.Settings, dialogs, services.UiState, Banner);
-        Oem = new OemViewModel(localizer, services.Oem, services.Gpu);
+        Oem = new OemViewModel(localizer, services.Oem, services.Settings, services.Tgp, services.PowerCheck);
         Startup = new StartupViewModel(localizer, services.Startup, services.Profiles, services.Settings, Banner);
         Drift = new DriftViewModel(localizer, services.Profiles, services.Settings, services.UiState,
             name => Profiles.ApplyByNameAsync(name), Profiles.ResetToDefaultsAsync);
         // Fechar para atualizar no meio de um ajuste automatico perderia o teste ou o resultado ainda nao decidido.
         Update = new UpdateViewModel(localizer, services.Updates, services.Settings, Banner, services.Log,
-            () => !AutoTune.IsRunning && !AutoTune.HasResult);
+            () => !services.WriteGate.TunerActive && !AutoTune.HasResult);
         CoreLimit = new CoreLimitViewModel(localizer, services.CoreLimit, Banner);
         TempGuard = new TempGuardViewModel(localizer, services.Settings);
         Settings = new SettingsViewModel(localizer, services.Settings, theme, services.Monitor, Startup, Update);
@@ -76,13 +82,18 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CoreLimit.Applied += OnHardwareChanged;
         CoreLimit.ActiveChanged += OnCoreLimitRead;
         Profiles.Applied += OnUserApplied;
+        Profiles.Applied += OnProfileApplied;
+        Oem.StateRead += OnFirmwareRead;
         Tuning.Applied += OnUserApplied;
-        AutoTune.OffsetsChanged += OnUserApplied;
+        AutoTune.Applied += OnUserApplied;
         Profiles.ProfilesChanged += OnProfilesChanged;
         AutoTune.OffsetsChanged += OnHardwareChanged;
         UpdateHealth(_s.Stability.Current);
         UpdateHeader();
     }
+
+    /// <summary>An auto-tune or a power measurement runs: writes would be refused.</summary>
+    bool GpuBusy => AutoTune.IsRunning || _s.WriteGate.TunerActive;
 
     /// <summary>Main message strip.</summary>
     public BannerViewModel Banner { get; } = new();
@@ -174,8 +185,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _ui.Post(() => Dispatch(ctx));
 
         // Protecao por temperatura: decide aqui (thread do monitor) e age na thread da interface. Durante o ajuste
-        // automatico ela espera: ele tem a propria parada por temperatura e segura a escrita na GPU.
-        if (AutoTune.IsRunning) return;
+        // automatico ou uma medicao de potencia ela espera: os dois tem a propria parada por temperatura e seguram a
+        // escrita na GPU.
+        if (GpuBusy) return;
         var st = _s.Settings.Current;
         var action = _tempGuard.Feed(sample, st.TempGuardEnabled, st.TempGuardLimitC, st.TempGuardResume);
         if (action != TempGuardAction.None)
@@ -207,11 +219,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     async Task PauseTuningAsync(uint tempC)
     {
-        // O ajuste automatico comecou entre a leitura e aqui: volta a vigiar quando ele terminar.
-        if (AutoTune.IsRunning) { _tempGuard.Rearm(); return; }
+        // Um ajuste automatico ou uma medicao comecou entre a leitura e aqui (os dois tem a propria parada por temperatura),
+        // ou os ajustes ainda estao voltando: vigia de novo depois.
+        if (GpuBusy || _resuming) { _tempGuard.Rearm(); return; }
 
         // Numa nova tentativa vale a primeira captura; a pausa anterior pode ter sido aplicada pela metade.
-        var tuning = _pausedTuning ?? await Task.Run(() => _s.Applier.Capture("pause")).ConfigureAwait(true);
+        var tuning = _pausedTuning ?? await Task.Run(() => _s.Applier.Capture("pause", includeFirmware: false)).ConfigureAwait(true);
         if (tuning is not ({ CoreOffsetMHz: > 0 } or { MemOffsetMHz: > 0 } or { VramLockMHz: > 0 }))
         {
             _tempGuard.Rearm();   // nada que esquente a GPU foi aplicado: nao ha o que pausar
@@ -236,12 +249,17 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     async Task ResumeTuningAsync(bool reapply, uint tempC)
     {
         var tuning = _pausedTuning;
-        _pausedTuning = null;
-        TempGuard.SetPaused(false);
-        if (tuning == null || !reapply || AutoTune.IsRunning) return;
-        // So o que a pausa tirou: o limite do nucleo e o de potencia nao foram mexidos.
-        var back = tuning with { PowerLimitW = null, CoreClockMaxMHz = null };
-        var results = await Task.Run(() => _s.Applier.Apply(back)).ConfigureAwait(true);
+        if (tuning == null || !reapply) { ClearPause(); return; }
+        // Ocupada: a pausa continua valendo e a retomada acontece quando a GPU ficar livre.
+        if (GpuBusy) { _resumeWhenFree = true; return; }
+        // So o que a pausa tirou: limite do nucleo e potencia (driver e firmware) nao foram mexidos.
+        var back = tuning with { PowerLimitW = null, CoreClockMaxMHz = null, OemCtgpEnabled = null, OemCtgpW = null, OemDynamicBoostW = null };
+        IReadOnlyList<ApplyResult> results;
+        _resuming = true;
+        try { results = await Task.Run(() => _s.Applier.Apply(back)).ConfigureAwait(true); }
+        finally { _resuming = false; }
+        if (ResultText.IsBusyRefusal(results)) { _resumeWhenFree = true; return; }
+        ClearPause();
         RefreshHardwareViews();
         _s.Log.Info($"TEMP GUARD cooled to {tempC} C: tuning restored");
         Banner.Show(_l.T("ui.tempGuard.resumed", ("temp", tempC)) + Environment.NewLine + ResultText.Describe(_l, results),
@@ -254,9 +272,58 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     void EndPause()
     {
         if (_pausedTuning == null && !TempGuard.Paused) return;
-        _pausedTuning = null;
         _tempGuard.Rearm();
+        ClearPause();
+    }
+
+    void ClearPause()
+    {
+        _pausedTuning = null;
+        _resumeWhenFree = false;
         TempGuard.SetPaused(false);
+    }
+
+    /// <summary>Runs what had to wait for the GPU to be free. Called on every sample, so nothing deferred is ever lost.</summary>
+    void RunDeferred()
+    {
+        if (GpuBusy || _resuming) return;
+        if (_reapplyWhenFree)
+        {
+            _reapplyWhenFree = false;
+            _ = OnDriverResetAsync();
+        }
+        else if (_resumeWhenFree)
+        {
+            _resumeWhenFree = false;
+            _ = OnTempGuardAsync(TempGuardAction.Resume, _latest?.TempC ?? 0);
+        }
+    }
+
+    /// <summary>
+    /// The mode key, the vendor's panel or a resume from sleep can change the firmware behind the app: while the active
+    /// profile sets the GPU power, the snapshot the status bar compares with is renewed about once a minute.
+    /// </summary>
+    void RefreshFirmwareIfOld()
+    {
+        long now = Environment.TickCount64;
+        if (now - _firmwareReadAt < FirmwareMaxAgeMs || !Drift.ComparesFirmware || !Oem.HasState || Oem.IsBusy || GpuBusy) return;
+        _firmwareReadAt = now;
+        _ = PollFirmwareAsync();
+    }
+
+    async Task PollFirmwareAsync()
+    {
+        try { await Oem.PollAsync().ConfigureAwait(true); }
+        catch (Exception ex) { _s.Log.Error("UI firmware poll", ex); }
+    }
+
+    /// <summary>A profile may have changed the firmware: read it again.</summary>
+    void OnProfileApplied(object? sender, EventArgs e) { if (Oem.HasState) _ = Oem.RefreshCommand.ExecuteAsync(); }
+
+    void OnFirmwareRead(object? sender, EventArgs e)
+    {
+        _firmwareReadAt = Environment.TickCount64;
+        Drift.SetFirmware(Oem.State);
     }
 
     void OnCoreLimitRead(object? sender, EventArgs e) => Drift.SetCoreLimit(CoreLimit.ActiveMaxMHz);
@@ -269,6 +336,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _infoChecked = true;
         foreach (var tab in _tabs) tab.OnSample(ctx);
         Drift.OnSample(ctx);
+        RunDeferred();
+        RefreshFirmwareIfOld();
         UpdateHeader();
         var s = ctx.Sample;
         TrayText = s.Ok
@@ -289,14 +358,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             await Tuning.ReloadOffsetsAsync().ConfigureAwait(true);
             var st = _s.Settings.Current;
-            if (AutoTune.IsRunning)
+            if (GpuBusy)
             {
-                _reapplyAfterTune = true;
-                _s.Log.Info("UI driver reset during auto-tune: profile reapply deferred until the run ends");
+                _reapplyWhenFree = true;
+                _s.Log.Info("UI driver reset during an auto-tune or a measurement: profile reapply deferred until it ends");
                 Banner.Show(_l.T("ui.reset.detected"), BannerKind.Warning);
                 return;
             }
             var cap = await Task.Run(() => _s.CoreLimit.Reconcile(st.ReapplyAfterDriverReset)).ConfigureAwait(true);
+            if (cap != null && ResultText.IsBusyRefusal([cap]))
+            {
+                // Uma medicao comecou agora: refaz tudo quando ela terminar.
+                _reapplyWhenFree = true;
+                Banner.Show(_l.T("ui.reset.detected"), BannerKind.Warning);
+                return;
+            }
             if (cap is { Ok: false }) _s.Log.Warn("UI driver reset: core clock cap not restored: " + cap.ErrorText);
             await CoreLimit.ReloadAsync().ConfigureAwait(true);
             // Em pausa por temperatura nada e reaplicado numa GPU quente; a retomada devolve os ajustes quando esfriar.
@@ -313,6 +389,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             }
             var results = await Profiles.ApplyByNameAsync(name).ConfigureAwait(true);
             if (results == null) return;
+            if (ResultText.IsBusyRefusal(results)) { _reapplyWhenFree = true; return; }
             bool ok = results.All(r => r.Ok);
             Banner.Show(_l.T("ui.reset.reapplied", ("name", name)) + Environment.NewLine + ResultText.Describe(_l, results),
                 ok ? BannerKind.Warning : BannerKind.Error);
@@ -326,9 +403,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     void OnHardwareChanged(object? sender, EventArgs e)
     {
-        if (_reapplyAfterTune && !AutoTune.IsRunning && !_disposed)
+        if (_reapplyWhenFree && !GpuBusy && !_disposed)
         {
-            _reapplyAfterTune = false;
+            _reapplyWhenFree = false;
             _ = OnDriverResetAsync();
             return;
         }
@@ -428,6 +505,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _disposed = true;
         // Exit during an auto-tune run: let the tuner put the original offset back before the GPU is released.
         if (!AutoTune.CancelAndWait(TimeSpan.FromSeconds(10))) _s.Log.Warn("UI exit: auto-tune did not finish restoring in time");
+        // Uma medicao para na hora; um perfil ou uma gravacao no firmware em andamento termina antes de a GPU ser solta.
+        Oem.Target.CancelMeasurement();
+        if (!SpinWait.SpinUntil(() => _s.WriteGate.InFlightWrites == 0 && !_s.WriteGate.TunerActive, TimeSpan.FromSeconds(5)))
+            _s.Log.Warn("UI exit: a GPU write did not finish in time");
         _s.Monitor.SampleArrived -= OnSampleArrived;
         _s.Monitor.DriverReset -= OnDriverResetBackground;
         _s.Stability.Changed -= OnHealthChanged;
@@ -438,8 +519,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         CoreLimit.Applied -= OnHardwareChanged;
         CoreLimit.ActiveChanged -= OnCoreLimitRead;
         Profiles.Applied -= OnUserApplied;
+        Profiles.Applied -= OnProfileApplied;
+        Oem.StateRead -= OnFirmwareRead;
         Tuning.Applied -= OnUserApplied;
-        AutoTune.OffsetsChanged -= OnUserApplied;
+        AutoTune.Applied -= OnUserApplied;
         Profiles.ProfilesChanged -= OnProfilesChanged;
         AutoTune.OffsetsChanged -= OnHardwareChanged;
         _s.Monitor.Stop();

@@ -27,6 +27,7 @@ public sealed record AppSettings
     public bool CheckForUpdates { get; init; } = true;       // procurar versao nova no GitHub ao abrir e a cada 12 h
     public string? UpdateAttempt { get; init; }              // versao cuja instalacao foi iniciada (para avisar se falhou)
     public bool AutoInstallUpdates { get; init; }           // instalar sozinho quando achar (senao so avisa)
+    public bool OemAcceptUnverifiedBoard { get; init; }     // usuario aceitou gravar no firmware de uma placa nao testada
     public bool TempGuardEnabled { get; init; }             // protecao por temperatura (pausa os ajustes)
     public uint TempGuardLimitC { get; init; } = 85;        // temperatura de pausa (50-95 C)
     public bool TempGuardResume { get; init; } = true;      // reaplicar o perfil quando esfriar
@@ -48,6 +49,9 @@ public sealed record Profile
     public uint? VramLockMHz { get; init; }                  // 0 = destravar
     public double? PowerLimitW { get; init; }
     public uint? CoreClockMaxMHz { get; init; }               // limite do clock do nucleo; 0 = tirar o limite
+    public bool? OemCtgpEnabled { get; init; }                // potencia da GPU no firmware: cTGP ligado; false = o notebook decide; null = nao mexer
+    public int? OemCtgpW { get; init; }                       // cTGP acima da base (com OemCtgpEnabled = true)
+    public int? OemDynamicBoostW { get; init; }               // Dynamic Boost (0 = desligado)
     public DateTime Saved { get; init; } = DateTime.Now;
     public string? Notes { get; init; }
 }
@@ -64,8 +68,9 @@ public interface IProfileStore
 public interface IProfileApplier
 {
     IReadOnlyList<ApplyResult> Apply(Profile profile);
-    /// <summary>Le do hardware o estado atual como perfil (para "salvar atual" e para backup).</summary>
-    Profile Capture(string name);
+    /// <summary>Le do hardware o estado atual como perfil (para "salvar atual" e para backup). Sem <paramref name="includeFirmware"/>
+    /// nao le o firmware do notebook, que e mais lento e pode travar (pausa por temperatura).</summary>
+    Profile Capture(string name, bool includeFirmware = true);
     /// <summary>Volta tudo ao padrao do driver: offsets 0, VRAM destravada (limite nao e alterado).</summary>
     IReadOnlyList<ApplyResult> ResetToDefaults();
     /// <summary>Pausa por temperatura: zera offsets positivos e destrava a VRAM. Offsets negativos e o limite do nucleo ficam,

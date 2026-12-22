@@ -3,8 +3,9 @@ using System.Globalization;
 using UnlockGpu.App.Mvvm;
 using UnlockGpu.App.Services;
 using UnlockGpu.Core.Infrastructure;
-using UnlockGpu.Core.Nvml;
+using UnlockGpu.Core.Model;
 using UnlockGpu.Core.Oem;
+using UnlockGpu.Core.Services;
 
 namespace UnlockGpu.App.ViewModels;
 
@@ -42,13 +43,20 @@ public sealed class OemModeOption : ObservableObject
 }
 
 /// <summary>
-/// OEM tab: Uniwill embedded-controller power settings. The top card reads the current values; the apply card
-/// writes only what changes (mode 0x0751, cTGP/Dynamic Boost enable bits and offsets) and verifies with a fresh read.
+/// OEM tab: Uniwill embedded-controller power settings. <see cref="Target"/> sets the GPU power in watts; the cards
+/// below show every value and allow changing mode, cTGP and Dynamic Boost one by one. This class owns the EC reads.
 /// </summary>
 public sealed class OemViewModel : TabViewModel
 {
     readonly IOemPowerService _oem;
-    readonly IGpu _gpu;
+    readonly ISettingsStore _settings;
+    readonly GpuTgpService _tgp;
+    GpuInfo? _info;
+    // Muda a cada leitura completa ou gravacao: uma leitura de fundo que comecou antes e descartada.
+    int _stateVersion;
+    // Os controles so valem quando todos os registradores gravaveis foram lidos: um que falhou apareceria como "desligado"
+    // e o proximo Aplicar gravaria isso.
+    bool _controlsValid;
     OemDetection? _detection;
     OemPowerState? _state;
     string? _readErrorKey;
@@ -67,12 +75,14 @@ public sealed class OemViewModel : TabViewModel
     bool _applyIsWarning;
 
     /// <summary>Creates the tab.</summary>
-    public OemViewModel(Localizer localizer, IOemPowerService oem, IGpu gpu) : base(localizer)
+    public OemViewModel(Localizer localizer, IOemPowerService oem, ISettingsStore settings, GpuTgpService tgp, PowerDeliveryCheck check) : base(localizer)
     {
         ArgumentNullException.ThrowIfNull(oem);
-        ArgumentNullException.ThrowIfNull(gpu);
+        ArgumentNullException.ThrowIfNull(settings);
         _oem = oem;
-        _gpu = gpu;
+        _settings = settings;
+        _tgp = tgp;
+        Target = new TgpViewModel(localizer, tgp, check, RefreshAsync, PollAsync);
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, null, ex =>
         {
             _readErrorKey = null;
@@ -86,6 +96,36 @@ public sealed class OemViewModel : TabViewModel
         });
         BuildModeOptions();
         StatusText = L.T("ui.oem.reading");
+    }
+
+    /// <summary>GPU power in watts, and its measurement.</summary>
+    public TgpViewModel Target { get; }
+
+    /// <summary>Raised after every firmware read.</summary>
+    public event EventHandler? StateRead;
+
+    /// <summary>Last firmware snapshot (null = not readable).</summary>
+    public OemPowerState? State => _state;
+
+    /// <summary>A read, a write or a measurement is running.</summary>
+    public bool IsBusy => RefreshCommand.IsRunning || ApplyCommand.IsRunning || Target.IsBusy;
+
+    /// <summary>The firmware can be written: tested board, or the user accepted the risk.</summary>
+    public bool CanWrite => HasState && (_detection?.BoardVerified == true || AcceptUnverified);
+
+    /// <summary>The board was not tested: the acceptance switch is shown.</summary>
+    public bool NeedsAcceptance => HasState && _detection?.BoardVerified != true;
+
+    /// <summary>Allow writing on a board that was not tested.</summary>
+    public bool AcceptUnverified
+    {
+        get => _settings.Current.OemAcceptUnverifiedBoard;
+        set
+        {
+            if (value == _settings.Current.OemAcceptUnverifiedBoard) return;
+            _settings.Save(_settings.Current with { OemAcceptUnverifiedBoard = value });
+            WriteAccessChanged();
+        }
     }
 
     /// <summary>Detection / read status.</summary>
@@ -124,8 +164,8 @@ public sealed class OemViewModel : TabViewModel
     }
     /// <summary>cTGP offset for display.</summary>
     public string CtgpOffsetText => CtgpOffsetW.ToString(L.Culture) + " W";
-    /// <summary>Highest cTGP offset the service accepts (firmware range).</summary>
-    public int CtgpOffsetMax => UniwillOemPowerService.CtgpOffsetMaxW;
+    /// <summary>Highest cTGP offset: up to the ceiling the card reports.</summary>
+    public int CtgpOffsetMax => GpuTgpService.RangeOf(_info) is { } r ? r.CeilingW - r.BaseW : UniwillOemPowerService.CtgpOffsetMaxW;
     /// <summary>Dynamic Boost enable bit (0x0743 bit1).</summary>
     public bool DbEnabled
     {
@@ -156,6 +196,7 @@ public sealed class OemViewModel : TabViewModel
     public async Task RefreshAsync()
     {
         StatusText = L.T("ui.oem.reading");
+        _stateVersion++;
         var (detection, state, errorKey) = await Task.Run(() =>
         {
             var d = _oem.Detect();
@@ -164,36 +205,93 @@ public sealed class OemViewModel : TabViewModel
             catch (UnauthorizedAccessException e) { return (d, null, e.Message); }
             catch (InvalidOperationException e) { return (d, null, e.Message); }
         }).ConfigureAwait(true);
+        _stateVersion++;
         _detection = detection;
         _state = state;
         _readErrorKey = errorKey;
         SyncControlsFromState();
+        Build();
+        WriteAccessChanged();
+        StateRead?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Reads the EC again without touching the values the user may be editing: a mode key, the vendor's panel or a resume
+    /// from sleep can change the firmware behind the app. A failed read keeps the last snapshot.
+    /// </summary>
+    public async Task PollAsync()
+    {
+        if (!HasState) return;
+        int version = _stateVersion;
+        OemPowerState now;
+        try { now = await Task.Run(() => _oem.ReadState()).ConfigureAwait(true); }
+        catch (UnauthorizedAccessException) { return; }
+        catch (InvalidOperationException) { return; }
+        if (version != _stateVersion || now.FailedRegisters.Any(UniwillEc.IsWritable)) return;
+        _state = now;
+        if (!_controlsValid)
+        {
+            // Primeira leitura completa: preenche os controles e libera o Aplicar.
+            SyncControlsFromState();
+            ApplyCommand.RaiseCanExecuteChanged();
+        }
+        Build();
+        Target.SetState(_state, CanWrite);
+        StateRead?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <inheritdoc/>
+    public override void OnSettingsChanged(AppSettings settings) => WriteAccessChanged();
+
+    void WriteAccessChanged()
+    {
+        OnPropertiesChanged(nameof(CanWrite), nameof(NeedsAcceptance), nameof(AcceptUnverified));
+        ApplyCommand.RaiseCanExecuteChanged();
+        Target.SetState(_state, CanWrite);
+    }
+
+    /// <inheritdoc/>
+    public override void OnSample(SampleContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        // Lido pelo monitor: IGpu.Info pode esperar o lock da NVML e nunca e chamado na thread de UI.
+        if (context.Info == null || context.Info == _info) return;
+        _info = context.Info;
+        OnPropertyChanged(nameof(CtgpOffsetMax));
+        CtgpOffsetW = Math.Min(CtgpOffsetW, CtgpOffsetMax);
+        Target.SetInfo(_info);
         Build();
     }
 
     /// <summary>Writes the requested settings: reads first, writes only what differs, verifies with a fresh read.</summary>
     async Task ApplyAsync()
     {
-        if (_state == null || _detection?.Status != OemStatus.Available) return;
+        if (_state == null || !_controlsValid || _detection?.Status != OemStatus.Available) return;
         string requested = DescribeRequest();
         ApplyStatusText = L.T("oem.applying");
         ApplyIsWarning = false;
 
+        // Pede tudo o que esta na tela; o servico compara com uma leitura nova da placa e grava so o que difere. Comparar
+        // aqui com a ultima leitura poderia deixar de gravar algo que mudou por fora. Recurso desligado nao leva acrescimo.
         var request = new OemPowerRequest
         {
             PerformanceMode = SelectedMode?.Mode,
             CtgpEnabled = CtgpEnabled,
-            CtgpOffsetW = CtgpOffsetW,
+            CtgpOffsetW = CtgpEnabled ? CtgpOffsetW : null,
             DynamicBoostEnabled = DbEnabled,
-            DynamicBoostOffsetW = DbOffsetW,
+            DynamicBoostOffsetW = DbEnabled ? DbOffsetW : null,
         };
-        OemApplyResult result = await Task.Run(() => _oem.Apply(request)).ConfigureAwait(true);
+        _stateVersion++;
+        OemApplyResult result = await Task.Run(() => _tgp.Apply(request)).ConfigureAwait(true);
+        _stateVersion++;
 
         if (result.ReadBack is { } readBack)
         {
             _state = readBack;
             SyncControlsFromState();
             Build();
+            WriteAccessChanged();
+            StateRead?.Invoke(this, EventArgs.Empty);
         }
         if (result.Ok && result.ReadBack is { } verified)
         {
@@ -213,9 +311,10 @@ public sealed class OemViewModel : TabViewModel
         BuildModeOptions();
         SyncControlsFromState();
         Build();
+        Target.OnLanguageChanged();
     }
 
-    bool CanApplyNow() => HasState && _detection?.Status == OemStatus.Available;
+    bool CanApplyNow() => CanWrite && _controlsValid && _detection?.Status == OemStatus.Available;
 
     void BuildModeOptions()
     {
@@ -230,6 +329,7 @@ public sealed class OemViewModel : TabViewModel
     void SyncControlsFromState()
     {
         var s = _state;
+        _controlsValid = s != null && !s.FailedRegisters.Any(UniwillEc.IsWritable);
         if (s == null) return;
         OemModeOption? match = null;
         foreach (OemModeOption option in ModeOptions)
@@ -240,7 +340,7 @@ public sealed class OemViewModel : TabViewModel
         }
         SelectedMode = match;
         CtgpEnabled = s.CtgpEnabled ?? false;
-        CtgpOffsetW = s.CtgpOffsetW is int c ? Math.Clamp(c, 0, UniwillOemPowerService.CtgpOffsetMaxW) : 0;
+        CtgpOffsetW = s.CtgpOffsetW is int c ? Math.Clamp(c, 0, CtgpOffsetMax) : 0;
         DbEnabled = s.DynamicBoostEnabled ?? false;
         DbOffsetW = s.DynamicBoostOffsetW is int d ? Math.Clamp(d, 0, UniwillOemPowerService.DbOffsetMaxW) : 0;
     }
@@ -269,12 +369,14 @@ public sealed class OemViewModel : TabViewModel
         Add("oem.field.tppOffset", Watts(s.TppOffsetW));
         Add("oem.field.dbEnabled", OnOff(s.DynamicBoostEnabled));
         Add("oem.field.dbOffset", Watts(s.DynamicBoostOffsetW));
-        double baseTgp = _gpu.Info?.DefaultLimitW ?? double.NaN;
+        double baseTgp = _info?.DefaultLimitW ?? double.NaN;
         if (!double.IsNaN(baseTgp))
         {
-            string tgp = s.ConfiguredTgpW(baseTgp) is double t ? Format.WattsWhole(t, c) + " W" : L.T("ui.oem.notConfigured");
+            // A placa nunca passa do proprio teto, mesmo que a soma dos offsets passe.
+            double Cap(double w) => _info is { } i && !double.IsNaN(i.MaxLimitW) ? Math.Min(w, i.MaxLimitW) : w;
+            string tgp = s.ConfiguredTgpW(baseTgp) is double t ? Format.WattsWhole(Cap(t), c) + " W" : L.T("ui.oem.notConfigured");
             if (s.ConfiguredTgpWithBoostW(baseTgp) is double tb && s.DynamicBoostEnabled == true)
-                tgp += " " + L.T("ui.oem.withBoost", ("w", Format.WattsWhole(tb, c)));
+                tgp += " " + L.T("ui.oem.withBoost", ("w", Format.WattsWhole(Cap(tb), c)));
             Add("oem.field.configuredTgp", tgp + " " + L.T("ui.oem.baseTgp", ("w", Format.WattsWhole(baseTgp, c))));
         }
         Add("oem.field.customProfile", OnOff(s.CustomProfileMode));

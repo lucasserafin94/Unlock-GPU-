@@ -1,27 +1,29 @@
 namespace UnlockGpu.Core.Services;
 
 /// <summary>
-/// Exclusive write access to the GPU while the auto-tuner runs. The tuner enters the gate; any other write
+/// Exclusive write access to the GPU while the auto-tuner or a power measurement runs. The tuner enters the gate; any other write
 /// (Tuning tab, tray profile, reset, driver-reset reapply) that is not on the tuner's own async flow is refused
 /// with <see cref="ServiceTextKeys.TunerBusy"/> until the tuner finishes and has restored or applied its result.
 /// Writers bracket their GPU write with <see cref="TryBeginWrite"/> / <see cref="EndWrite"/>, so a write that
-/// already started when the tuner enters is waited for instead of racing the tuner's first write.
+/// already started when the tuner enters is waited for instead of racing the tuner's first write. A caller that makes
+/// several writes that belong together (a profile) opens a <see cref="TryBeginBatch"/> so the tuner cannot get in between.
 /// One instance is shared by every writing service.
 /// </summary>
 public sealed class WriteGate
 {
     /// <summary>How long <see cref="EnterTuner"/> waits for in-flight writes before proceeding anyway.</summary>
-    static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan DrainTimeout = TimeSpan.FromSeconds(10);
 
     readonly AsyncLocal<bool> _tunerFlow = new();
+    readonly AsyncLocal<bool> _batchFlow = new();
     int _tunerActive;
     int _inFlight;
 
     /// <summary>True while an auto-tune run holds the gate.</summary>
     public bool TunerActive => Volatile.Read(ref _tunerActive) == 1;
 
-    /// <summary>True when the current caller must not write (tuner active and caller is not the tuner).</summary>
-    public bool IsBlocked => TunerActive && !_tunerFlow.Value;
+    /// <summary>True when the current caller must not write (tuner active, caller is neither the tuner nor in a batch it waits for).</summary>
+    public bool IsBlocked => TunerActive && !_tunerFlow.Value && !_batchFlow.Value;
 
     /// <summary>Number of writes currently between <see cref="TryBeginWrite"/> and <see cref="EndWrite"/>.</summary>
     public int InFlightWrites => Volatile.Read(ref _inFlight);
@@ -45,6 +47,29 @@ public sealed class WriteGate
     {
         if (Interlocked.Decrement(ref _inFlight) < 0)
             Interlocked.Increment(ref _inFlight);   // EndWrite sem TryBeginWrite: nao deixa o contador negativo
+    }
+
+    /// <summary>
+    /// Starts a group of writes that must not be split: writes on this flow are allowed until the batch is disposed, and
+    /// a tuner that enters meanwhile waits for all of them. Null when the tuner holds the gate already.
+    /// </summary>
+    public IDisposable? TryBeginBatch()
+    {
+        if (!TryBeginWrite()) return null;
+        var batch = new Batch(this, _batchFlow.Value);
+        _batchFlow.Value = true;
+        return batch;
+    }
+
+    sealed class Batch(WriteGate gate, bool outer) : IDisposable
+    {
+        int _disposed;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            gate._batchFlow.Value = outer;
+            gate.EndWrite();
+        }
     }
 
     /// <summary>

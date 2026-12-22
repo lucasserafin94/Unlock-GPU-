@@ -3,7 +3,7 @@
 ;
 ; Edicao sem o kit de vBIOS. AppId, pasta, dados e tarefa proprios: instala ao lado da edicao com o kit, sem tocar nela.
 ;
-; Build local:   ISCC /DAppVersion=4.4.0 installer\unlock-gpu.iss
+; Build local:   ISCC /DAppVersion=4.5.0 installer\unlock-gpu.iss
 ; CI (release):  o workflow publica em dist\portable e chama o ISCC com a
 ;                versao vinda da tag (ver .github/workflows/release.yml).
 ;
@@ -13,7 +13,7 @@
 
 #define AppName "Unlock GPU (sem kit)"
 #ifndef AppVersion
-  #define AppVersion "4.4.0"
+  #define AppVersion "4.5.0"
 #endif
 #define ExeName "UnlockGPU.exe"
 ; Pasta com o app publicado (exe unico).

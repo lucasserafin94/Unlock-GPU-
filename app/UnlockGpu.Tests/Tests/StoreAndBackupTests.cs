@@ -278,6 +278,7 @@ public sealed class BackupServiceTests : TempDirTest
         settings.Save(settings.Current with
         {
             Language = "pt", StartWithWindows = true, StartupProfile = "Origem", ApplyProfileAtStartup = false, StartInTray = false,
+            OemAcceptUnverifiedBoard = true,
         });
         string zip = new BackupService(Paths, settings, new ProfileStore(Paths), applier).Export(Path.Combine(Root, "out", "backup.zip"));
 
@@ -294,5 +295,6 @@ public sealed class BackupServiceTests : TempDirTest
         Check.Equal("Local", result.StartupProfile);
         Check.True(result.ApplyProfileAtStartup);
         Check.True(result.StartInTray);
+        Check.False(result.OemAcceptUnverifiedBoard, "the risk was accepted on another board");
     }
 }

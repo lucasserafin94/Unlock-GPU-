@@ -2,6 +2,7 @@ using UnlockGpu.App.Mvvm;
 using UnlockGpu.App.Services;
 using UnlockGpu.Core.Infrastructure;
 using UnlockGpu.Core.Model;
+using UnlockGpu.Core.Oem;
 using UnlockGpu.Core.Services;
 
 namespace UnlockGpu.App.ViewModels;
@@ -41,6 +42,9 @@ public sealed class DriftViewModel : ObservableObject
     GpuSample? _lastSample;
     VramLockState? _lastLock;
     uint? _activeCap;
+    OemPowerState? _firmware;
+    bool _firmwareRead;
+    (int BaseW, int CeilingW)? _range;
 
     /// <summary>Creates the status bar model.</summary>
     /// <param name="localizer">Texts.</param>
@@ -100,6 +104,7 @@ public sealed class DriftViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(context);
         _lastSample = context.Sample;
         _lastLock = context.Lock;
+        if (context.Info != null) _range = GpuTgpService.RangeOf(context.Info);
         Recompute();
     }
 
@@ -108,6 +113,17 @@ public sealed class DriftViewModel : ObservableObject
     {
         if (_activeCap == activeMHz) return;
         _activeCap = activeMHz;
+        Recompute();
+    }
+
+    /// <summary>The active profile sets the GPU power in the firmware, so the snapshot must be kept fresh.</summary>
+    public bool ComparesFirmware => GpuTgpService.SettingOf(_profile) != null;
+
+    /// <summary>Last firmware snapshot (null = not readable: the bar says so instead of claiming a match).</summary>
+    public void SetFirmware(OemPowerState? state)
+    {
+        _firmware = state;
+        _firmwareRead = true;
         Recompute();
     }
 
@@ -154,7 +170,20 @@ public sealed class DriftViewModel : ObservableObject
             else if (cap == 0 && _activeCap != null) diffs.Add(_l.T("ui.drift.capExtra"));
         }
 
-        if (diffs.Count == 0)
+        bool firmwareUnknown = false;
+        if (GpuTgpService.SettingOf(_profile) is { } want)
+        {
+            if (GpuTgpService.SettingOf(_firmware) is not { } now) firmwareUnknown = true;
+            else if (GpuTgpService.Clamp(now, _range) != want) diffs.Add(_l.T("ui.drift.tgp"));
+        }
+
+        if (diffs.Count == 0 && firmwareUnknown)
+        {
+            State = DriftState.Unknown;
+            Text = _l.T(_firmwareRead ? "ui.drift.firmwareUnknown" : "ui.drift.unknown", ("name", _profileName));
+            Detail = "";
+        }
+        else if (diffs.Count == 0)
         {
             State = DriftState.Match;
             Text = _l.T("ui.drift.match", ("name", _profileName));

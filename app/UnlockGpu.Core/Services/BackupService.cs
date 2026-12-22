@@ -100,20 +100,21 @@ public sealed class BackupService : IBackupService
         catch (JsonException e) { throw new InvalidDataException(ApplyError.Compose(ServiceTextKeys.BackupInvalid, e.Message), e); }
 
         // Validated fully before writing anything.
-        if (settings != null) _settings.Save(KeepLocalStartup(settings, _settings.Current));
+        if (settings != null) _settings.Save(KeepLocal(settings, _settings.Current));
         foreach (var p in profiles) _profiles.Save(p);
     }
 
     /// <summary>
-    /// Os campos de inicializacao sao locais da maquina: a tarefa agendada nao e alterada pelo import, entao eles
-    /// continuam vindo das configuracoes atuais.
+    /// Campos locais da maquina continuam vindo das configuracoes atuais: os de inicializacao (a tarefa agendada nao e
+    /// alterada pelo import) e a aceitacao do risco de gravar numa placa nao testada, que vale so para esta placa.
     /// </summary>
-    static AppSettings KeepLocalStartup(AppSettings imported, AppSettings current) => imported with
+    static AppSettings KeepLocal(AppSettings imported, AppSettings current) => imported with
     {
         StartWithWindows = current.StartWithWindows,
         StartupProfile = current.StartupProfile,
         ApplyProfileAtStartup = current.ApplyProfileAtStartup,
         StartInTray = current.StartInTray,
+        OemAcceptUnverifiedBoard = current.OemAcceptUnverifiedBoard,
     };
 
     static InvalidDataException Invalid(string detail) => new(ApplyError.Compose(ServiceTextKeys.BackupInvalid, detail));

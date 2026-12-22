@@ -64,8 +64,11 @@ public sealed class AutoTuneViewModel : TabViewModel
         DiscardCommand = new AsyncRelayCommand(DiscardAsync, () => _result != null && !_isRunning && !_applying && _before != null, _onError);
     }
 
-    /// <summary>Raised after the offsets changed (so the Tuning tab re-reads them).</summary>
+    /// <summary>Raised when a run ended or an offset was written (so the other tabs read the hardware again).</summary>
     public event EventHandler? OffsetsChanged;
+
+    /// <summary>Raised when the tuner or the user left a new offset on the GPU; not for a cancelled run or one that changed nothing.</summary>
+    public event EventHandler? Applied;
 
     /// <summary>Tune the core clock (otherwise memory).</summary>
     public bool TargetCore { get => _targetCore; set { if (SetProperty(ref _targetCore, value)) OnPropertyChanged(nameof(TargetMemory)); } }
@@ -130,6 +133,8 @@ public sealed class AutoTuneViewModel : TabViewModel
             _banner.Show(error, BannerKind.Warning);
             return;
         }
+        // Se a GPU estiver ocupada (medicao de potencia) o ajuste nem comeca: o resultado que esperava decisao volta.
+        var pending = (Result: _result, Target: _resultTarget, Before: _before, Summary: ResultSummary, Steps: Steps.ToArray());
         Steps.Clear();
         OnPropertyChanged(nameof(HasSteps));
         _result = null;
@@ -139,6 +144,7 @@ public sealed class AutoTuneViewModel : TabViewModel
         StatusText = L.T("ui.tune.status.baseline");
         using var cts = new CancellationTokenSource();
         _cts = cts;
+        bool refused = false, changed = false;
         try
         {
             _before = await Task.Run(() =>
@@ -154,12 +160,22 @@ public sealed class AutoTuneViewModel : TabViewModel
             var result = await tunerTask.ConfigureAwait(true);
             _result = result;
             _resultTarget = options.Target;
+            changed = await Task.Run(() => LeftNewOffset(options.Target)).ConfigureAwait(true);
             ShowResult(result);
             if (result.StopReasonKey == TuneStopReasons.ScoreDrop && result.BestScore > 0 && result.Steps.Count > 0)
             {
                 double last = result.Steps[^1].Score;
                 if (last > 0) _stability.ReportBenchmarkDrop((result.BestScore - last) / result.BestScore * 100.0);
             }
+        }
+        catch (InvalidOperationException e) when (ApplyError.Split(e.Message).Key == ServiceTextKeys.TunerBusy)
+        {
+            refused = true;
+            (_result, _resultTarget, _before) = (pending.Result, pending.Target, pending.Before);
+            ResultSummary = pending.Summary;
+            foreach (var row in pending.Steps) Steps.Add(row);
+            OnPropertyChanged(nameof(HasSteps));
+            throw;
         }
         finally
         {
@@ -168,8 +184,17 @@ public sealed class AutoTuneViewModel : TabViewModel
             IsRunning = false;
             StatusText = "";
             OnPropertyChanged(nameof(HasResult));
-            OffsetsChanged?.Invoke(this, EventArgs.Empty);
+            if (changed) Applied?.Invoke(this, EventArgs.Empty);
+            if (!refused) OffsetsChanged?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    /// <summary>The tuned clock is not where it was before the run (reads the GPU: background thread).</summary>
+    bool LeftNewOffset(TuneTarget target)
+    {
+        if (_before is not (int core, int mem)) return false;
+        bool isCore = target == TuneTarget.Core;
+        return _offsets.Get(isCore ? ClockDomain.Core : ClockDomain.Memory)?.CurrentMHz is int now && now != (isCore ? core : mem);
     }
 
     void OnStep(TuneStep step)
@@ -216,7 +241,8 @@ public sealed class AutoTuneViewModel : TabViewModel
                 return target == TuneTarget.Core ? _offsets.Apply(r.BestOffsetMHz, mem) : _offsets.Apply(core, r.BestOffsetMHz);
             }).ConfigureAwait(true);
             _banner.Show(ResultText.Describe(L, applied), applied.Ok ? BannerKind.Success : BannerKind.Error);
-            ClearResult();
+            // Recusado porque a GPU esta ocupada: nada foi gravado, o resultado continua esperando a decisao.
+            if (!ResultText.IsBusyRefusal([applied])) ClearResult();
         }
         finally
         {
@@ -233,7 +259,8 @@ public sealed class AutoTuneViewModel : TabViewModel
         {
             var applied = await Task.Run(() => _offsets.Apply(core, mem)).ConfigureAwait(true);
             _banner.Show(ResultText.Describe(L, applied), applied.Ok ? BannerKind.Success : BannerKind.Error);
-            ClearResult();
+            // Recusado porque a GPU esta ocupada: nada foi gravado, o resultado continua esperando a decisao.
+            if (!ResultText.IsBusyRefusal([applied])) ClearResult();
         }
         finally
         {
@@ -252,6 +279,7 @@ public sealed class AutoTuneViewModel : TabViewModel
         _result = null;
         OnPropertyChanged(nameof(HasResult));
         RaiseAll();
+        Applied?.Invoke(this, EventArgs.Empty);
         OffsetsChanged?.Invoke(this, EventArgs.Empty);
     }
 

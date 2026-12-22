@@ -7,6 +7,13 @@ namespace UnlockGpu.App.Services;
 /// <summary>Turns service results and error texts (<see cref="ApplyError"/> convention) into user text.</summary>
 public static class ResultText
 {
+    /// <summary>The GPU was busy (auto-tune or power measurement) and nothing was written.</summary>
+    public static bool IsBusyRefusal(IReadOnlyList<ApplyResult> results)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        return results.Any(r => !r.Ok && ApplyError.Split(r.ErrorText).Key == ServiceTextKeys.TunerBusy);
+    }
+
     /// <summary>"Requested X, read back Y" or the translated error with the driver detail.</summary>
     public static string Describe(Localizer loc, ApplyResult result)
     {

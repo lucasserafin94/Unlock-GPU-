@@ -4,6 +4,7 @@ using UnlockGpu.App.Mvvm;
 using UnlockGpu.App.Services;
 using UnlockGpu.Core.Infrastructure;
 using UnlockGpu.Core.Model;
+using UnlockGpu.Core.Oem;
 using UnlockGpu.Core.Services;
 
 namespace UnlockGpu.App.ViewModels;
@@ -111,6 +112,12 @@ public sealed class ProfilesViewModel : TabViewModel
             return null;
         }
         var results = await Task.Run(() => _applier.Apply(profile)).ConfigureAwait(true);
+        // Recusado por inteiro (ajuste automatico ou medicao em andamento): nada mudou na GPU, o perfil ativo continua o mesmo.
+        if (ResultText.IsBusyRefusal(results))
+        {
+            _banner.Show(ResultText.Describe(L, results), BannerKind.Warning);
+            return results;
+        }
         _uiState.SetLastProfile(profile.Name);
         bool ok = results.All(r => r.Ok);
         _banner.Show(L.T("ui.profiles.applied", ("name", profile.Name)) + Environment.NewLine + ResultText.Describe(L, results),
@@ -123,6 +130,11 @@ public sealed class ProfilesViewModel : TabViewModel
     public async Task ResetToDefaultsAsync()
     {
         var results = await Task.Run(_applier.ResetToDefaults).ConfigureAwait(true);
+        if (ResultText.IsBusyRefusal(results))
+        {
+            _banner.Show(ResultText.Describe(L, results), BannerKind.Warning);
+            return;
+        }
         if (results.All(r => r.Ok)) _uiState.SetLastProfile(null);
         _banner.Show(L.T("ui.profiles.resetDone") + Environment.NewLine + ResultText.Describe(L, results),
             results.All(r => r.Ok) ? BannerKind.Success : BannerKind.Error);
@@ -198,6 +210,8 @@ public sealed class ProfilesViewModel : TabViewModel
         if (p.CoreClockMaxMHz is uint cap)
             parts.Add(cap == 0 ? L.T("ui.profiles.d.coreLimitOff") : L.T("ui.profiles.d.coreLimit", ("v", Format.Number(cap, c))));
         if (p.PowerLimitW is double w) parts.Add(L.T("ui.profiles.d.power", ("v", Format.WattsWhole(w, c))));
+        if (GpuTgpService.SettingOf(p) is { } tgp)
+            parts.Add(tgp.CtgpOn ? L.T("ui.profiles.d.tgp", ("ctgp", tgp.CtgpOffsetW), ("db", tgp.DynamicBoostW)) : L.T("ui.profiles.d.tgpOff"));
         return parts.Count == 0 ? L.T("ui.profiles.d.empty") : string.Join(" · ", parts);
     }
 }

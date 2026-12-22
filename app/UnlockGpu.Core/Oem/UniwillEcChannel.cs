@@ -45,7 +45,7 @@ public sealed class WmiUniwillEcChannel : IUniwillEcChannel
     public uint Invoke(ulong data)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        // Last line of defence: only well-formed reads (op 0x0100) and writes (op 0x0000/0x0001) reach the firmware.
+        // Last line of defence: only well-formed reads, and writes to the few registers this app knows, reach the firmware.
         if (!UniwillEc.IsRead(data) && !UniwillEc.IsWrite(data))
             throw new NotSupportedException("oem.writeDisabled");
         dynamic instance = EnsureOpen();

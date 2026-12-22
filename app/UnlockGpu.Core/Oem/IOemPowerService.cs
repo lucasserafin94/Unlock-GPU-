@@ -21,6 +21,8 @@ public interface IOemPowerService
     /// Applies the requested changes: reads the current state first, writes only the registers that differ
     /// (mode 0x0751, cTGP/DB enable bits and offsets in 0x0743-0x0746), then verifies with a fresh read.
     /// Null fields leave the corresponding setting unchanged; an explicit value equal to the current one writes nothing.
+    /// If a write is refused or does not read back, the values from before are restored. A board that was not tested is
+    /// refused unless <see cref="OemPowerRequest.AcceptUnverifiedBoard"/> is set.
     /// </summary>
     /// <exception cref="UnauthorizedAccessException">The process is not elevated (WMI access denied).</exception>
     /// <exception cref="InvalidOperationException">The OEM WMI interface is not available on this machine.</exception>
@@ -124,7 +126,9 @@ public sealed record OemPowerRequest
     public bool? DynamicBoostEnabled { get; init; }
     /// <summary>Dynamic Boost offset in W (0x0746, 0-25 accepted: firmware maximum).</summary>
     public int? DynamicBoostOffsetW { get; init; }
+    /// <summary>The user accepted writing on a board whose register map was not checked on real hardware.</summary>
+    public bool AcceptUnverifiedBoard { get; init; }
 }
 
-/// <summary>Result of a future write, with the values read back from the EC.</summary>
+/// <summary>Result of a write, with the values read back from the EC (after the rollback when it failed).</summary>
 public sealed record OemApplyResult(bool Ok, OemPowerState? ReadBack, string? ErrorKey);

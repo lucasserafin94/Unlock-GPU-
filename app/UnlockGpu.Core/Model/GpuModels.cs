@@ -20,6 +20,8 @@ public sealed record GpuSample
     public double VramUsedMB { get; init; }
     public double VramTotalMB { get; init; }
     public ClockReasons Reasons { get; init; }
+    /// <summary>Falso quando o driver nao informou os motivos de corte (Reasons fica em None sem querer dizer "livre").</summary>
+    public bool ReasonsKnown { get; init; } = true;
     public bool Ok { get; init; }
     public string? Error { get; init; }
 }

@@ -65,11 +65,18 @@ public static class UniwillEc
         return operation == OpRead && value == 0 && (data >> 48) == 0;
     }
 
-    /// <summary>True only for a well-formed write request (operation <see cref="OpWrite"/> or <see cref="OpWriteAlt"/>, upper bits clear).</summary>
+    /// <summary>
+    /// Registers this app may write. Everything else in the EC (fans, battery, CPU limits, unknown addresses) is refused
+    /// at the lowest level, so a bug above cannot reach it.
+    /// </summary>
+    public static bool IsWritable(ushort address) =>
+        address is Reg.PerformanceMode or Reg.GpuControl or Reg.CtgpOffset or Reg.DynamicBoostOffset;
+
+    /// <summary>True only for a well-formed one-byte write (operation <see cref="OpWrite"/> or <see cref="OpWriteAlt"/>) to a register in <see cref="IsWritable"/>.</summary>
     public static bool IsWrite(ulong data)
     {
-        var (_, _, operation) = Decode(data);
-        return (operation == OpWrite || operation == OpWriteAlt) && (data >> 48) == 0;
+        var (address, value, operation) = Decode(data);
+        return (operation == OpWrite || operation == OpWriteAlt) && value <= 0xFF && IsWritable(address) && (data >> 48) == 0;
     }
 
     /// <summary>Splits a Data argument back into its fields.</summary>
@@ -83,12 +90,12 @@ public static class UniwillEc
         return result != EcError;
     }
 
-    /// <summary>Bits of register 0x0751 that select the performance mode (bit4 TBME plus the power-save signature).</summary>
+    /// <summary>Bits of register 0x0751 that select the performance mode (bit4 TBME plus the power-save signature, bits 5 and 7).</summary>
     public const byte PerformanceModeMask = 0xB0;
 
     /// <summary>
     /// Encodes a performance-mode write for register 0x0751. Canonical values: 0xA0 power save, 0x10 overboost,
-    /// 0x00 enthusiast. Bits outside the mode mask (e.g. bit7 UFME user fan mode) are preserved from
+    /// 0x00 enthusiast. Bits outside <see cref="PerformanceModeMask"/> (e.g. bit6 fan boost) are preserved from
     /// <paramref name="currentRaw"/> so an unrelated firmware setting is not clobbered.
     /// </summary>
     public static byte EncodePerformanceMode(byte currentRaw, OemPerformanceMode mode) => mode switch

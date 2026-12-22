@@ -109,7 +109,7 @@ public sealed class NvmlGpu : IGpu, IGpuInitGeneration
                 int rp = NvmlNative.GetPowerUsage(_dev, out uint mw);
                 if (rp != 0 && attempt == 0 && NvmlNative.NeedsReinit(rp)) { Reinit(); continue; }
                 int rm = NvmlNative.GetClockInfo(_dev, NvmlNative.ClockMem, out uint mem);
-                ulong reasons = ReadReasons();
+                ulong? reasons = ReadReasons();
                 NvmlNative.Memory vm = default;
                 bool memOk = NvmlNative.GetMemoryInfo(_dev, out vm) == 0;
                 NvmlNative.Utilization u = default;
@@ -128,7 +128,8 @@ public sealed class NvmlGpu : IGpu, IGpuInitGeneration
                     UtilMem = utilOk ? u.Memory : 0,
                     VramUsedMB = memOk ? vm.Used / 1048576.0 : 0,
                     VramTotalMB = memOk ? vm.Total / 1048576.0 : 0,
-                    Reasons = (ClockReasons)reasons,
+                    Reasons = (ClockReasons)(reasons ?? 0),
+                    ReasonsKnown = reasons != null,
                     Ok = rp == 0 || rm == 0,
                     Error = rp == 0 ? null : "PowerUsage: " + ErrorTextUnsafe(rp),
                 };
@@ -137,18 +138,18 @@ public sealed class NvmlGpu : IGpu, IGpuInitGeneration
         }
     }
 
-    /// <summary>ClocksEventReasons (driver novo) com fallback para ThrottleReasons (driver antigo); 0 se nenhum existir.</summary>
-    ulong ReadReasons()
+    /// <summary>ClocksEventReasons (driver novo) com fallback para ThrottleReasons (driver antigo); null se nenhum existir ou a leitura falhar.</summary>
+    ulong? ReadReasons()
     {
         ulong reasons;
         if (!_noEventReasonsApi)
         {
-            try { return NvmlNative.GetEventReasons(_dev, out reasons) == 0 ? reasons : 0; }
+            try { return NvmlNative.GetEventReasons(_dev, out reasons) == 0 ? reasons : null; }
             catch (EntryPointNotFoundException) { _noEventReasonsApi = true; }
         }
-        if (_noThrottleReasonsApi) return 0;
-        try { return NvmlNative.GetThrottleReasons(_dev, out reasons) == 0 ? reasons : 0; }
-        catch (EntryPointNotFoundException) { _noThrottleReasonsApi = true; return 0; }
+        if (_noThrottleReasonsApi) return null;
+        try { return NvmlNative.GetThrottleReasons(_dev, out reasons) == 0 ? reasons : null; }
+        catch (EntryPointNotFoundException) { _noThrottleReasonsApi = true; return null; }
     }
 
     public double EnforcedLimitW()

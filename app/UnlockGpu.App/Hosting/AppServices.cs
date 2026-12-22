@@ -38,7 +38,12 @@ public sealed class AppServices : IDisposable
         Vram = new VramLockService(_gpu, paths, log, gate: WriteGate);
         Power = new PowerService(_gpu, paths, log, WriteGate);
         CoreLimit = new CoreClockLimitService(_gpu, paths, log, WriteGate);
-        Applier = new ProfileApplier(_gpu, Offsets, Vram, Power, log, CoreLimit);
+        _oem = UniwillOemPowerService.CreateDefault(log);
+        Tgp = new GpuTgpService(_oem, _gpu, WriteGate, () => settings.Current.OemAcceptUnverifiedBoard);
+        PowerCheck = new PowerDeliveryCheck(_gpu, new D3D11Benchmark(log), log, WriteGate,
+            userStopTempC: () => settings.Current.TempGuardEnabled ? settings.Current.TempGuardLimitC : PowerDeliveryCheck.StopTempC,
+            coreCapMHz: () => CoreLimit.ActiveMaxMHz);
+        Applier = new ProfileApplier(_gpu, Offsets, Vram, Power, log, CoreLimit, Tgp, WriteGate);
         Profiles = new ProfileStore(paths);
         _monitor = new GpuMonitor(_gpu, log, Tracker);
         _recorder = new SessionRecorder(paths, log);
@@ -47,7 +52,6 @@ public sealed class AppServices : IDisposable
         Updates = new UpdateService(log);
         Backup = new BackupService(paths, settings, Profiles, Applier);
         Tuner = new AutoTuner(_gpu, Offsets, new D3D11Benchmark(log), new D3D11VramTester(log), log, WriteGate);
-        _oem = UniwillOemPowerService.CreateDefault(log);
         UiState = new UiStateStore(paths);
     }
 
@@ -61,7 +65,7 @@ public sealed class AppServices : IDisposable
     public IGpu Gpu => _gpu;
     /// <summary>Shared offset tracker.</summary>
     public OffsetTracker Tracker { get; }
-    /// <summary>Exclusive GPU writes while the auto-tuner runs.</summary>
+    /// <summary>Exclusive GPU writes while the auto-tuner or a power measurement runs.</summary>
     public WriteGate WriteGate { get; }
     /// <summary>Clock offsets.</summary>
     public IOffsetService Offsets { get; }
@@ -89,7 +93,11 @@ public sealed class AppServices : IDisposable
     public IBackupService Backup { get; }
     /// <summary>Automatic tuner.</summary>
     public IAutoTuner Tuner { get; }
-    /// <summary>OEM firmware (read-only).</summary>
+    /// <summary>GPU power target in the laptop firmware.</summary>
+    public GpuTgpService Tgp { get; }
+    /// <summary>Measures the power the GPU really draws.</summary>
+    public PowerDeliveryCheck PowerCheck { get; }
+    /// <summary>Laptop firmware (EC).</summary>
     public IOemPowerService Oem => _oem;
     /// <summary>Small UI state (last profile).</summary>
     public UiStateStore UiState { get; }

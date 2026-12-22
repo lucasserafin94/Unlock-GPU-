@@ -124,7 +124,8 @@ public sealed class CoreClockLimitService
     {
         if (ActiveMaxMHz is not uint active) return null;
         var r = reapply ? Limit(active) : Remove();
-        if (!r.Ok) Save(null);
+        // Refused only because the GPU is busy: nothing was sent to the driver, so the record is still the best knowledge.
+        if (!r.Ok && ApplyError.Split(r.ErrorText).Key != ServiceTextKeys.TunerBusy) Save(null);
         return r;
     }
 

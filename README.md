@@ -43,7 +43,9 @@ O problema é que **muitos notebooks não deixam a placa chegar perto desse teto
 
 | O que segura a GPU | Como o Unlock GPU ajuda |
 |---|---|
-| O notebook está no modo silencioso ou equilibrado do fabricante | mostra o modo atual e, nos notebooks suportados, coloca o modo e o **TGP configurável no máximo que a placa permite** |
+| O notebook está no modo silencioso ou equilibrado do fabricante | mostra o modo atual e, nos notebooks suportados, permite trocá-lo |
+| O TGP configurável está abaixo do que a placa aceita | você escolhe a **potência em watts**, até o teto que a placa informa, e o app configura o firmware para isso |
+| Você não sabe se a potência chegou mesmo | **Medir potência real** põe a GPU em carga por 15 segundos e mostra a média, o pico e o que segurou a placa |
 | O Dynamic Boost está desligado ou baixo | lê e ajusta o Dynamic Boost pelo controle do fabricante (até os 25 W que a NVIDIA aceita) |
 | A GPU bate no limite de energia ou de temperatura | mostra **qual** limite está cortando o clock, em tempo real, para você saber o que resolver |
 | Clocks de fábrica conservadores | **offsets de núcleo e memória** dentro da faixa que o driver aceita, com ajuste automático que mede o ganho real |
@@ -140,7 +142,10 @@ Se o teste for cancelado, o driver reiniciar ou algo falhar, o offset original �
 | Luz de saúde e alerta de estabilidade | ✅ |
 | Backup e restauração dos valores | ✅ |
 | Ícone na bandeja e cor de destaque | ✅ |
-| Modo, TGP configurável e Dynamic Boost no máximo da placa (Tongfang/Uniwill): leitura e gravação | ✅ |
+| Potência da GPU em watts, da base ao teto da placa (Tongfang/Uniwill), salva em perfil | ✅ |
+| Medição da potência real sob carga, com o motivo quando não chega | ✅ |
+| Modo de desempenho, TGP configurável e Dynamic Boost um a um (Tongfang/Uniwill) | ✅ |
+| Gravação segura no firmware: só registradores conhecidos, conferência e volta automática se falhar | ✅ |
 | Limite do clock do núcleo (undervolt junto com um offset positivo) | ✅ |
 | Proteção por temperatura: pausa os ajustes e reaplica o perfil quando esfria | ✅ |
 | Barra de estado: a GPU confere com o perfil ativo? | ✅ |
@@ -175,8 +180,9 @@ Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download). O projeto não 
 
 - Use por sua conta e risco. Overclock pode causar instabilidade, travamentos e falhas na imagem.
 - O app nunca passa dos limites que o driver informa e lê de volta o que aplicou. A exceção é o limite do clock do núcleo: a NVML não tem leitura para ele, então o app guarda o que o driver aceitou.
-- Tudo o que ele aplica some quando o driver reinicia; ao reiniciar o Windows, a GPU volta ao padrão, a menos que você ative a aplicação automática de um perfil.
-- Se o notebook desligar sozinho ou mostrar erros de hardware, o alerta de estabilidade avisa e você pode voltar tudo ao padrão com um clique.
+- Offsets, travas e o limite do núcleo somem quando o driver ou o Windows reinicia, a menos que você ative a aplicação automática de um perfil. A potência e o modo gravados no firmware do notebook **continuam** depois de reiniciar o Windows e podem voltar ao padrão num desligamento completo.
+- No firmware, o app grava só os registradores de modo, TGP configurável e Dynamic Boost. Ele confere cada valor e devolve os anteriores se algo falhar. Em placas ainda não testadas, a gravação fica bloqueada até você aceitar o risco.
+- Se o notebook desligar sozinho ou mostrar erros de hardware, o alerta de estabilidade avisa e você pode zerar os offsets, destravar a VRAM e tirar o limite do núcleo com um clique. A potência e o modo do firmware são trocados na aba OEM.
 
 ## Roteiro
 
@@ -190,9 +196,11 @@ Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download). O projeto não 
 
 ## English
 
-**Unlock GPU** is a free Windows app that **unlocks the untapped potential of your laptop's NVIDIA GPU**. Many laptops ship running the GPU well below its rated maximum (silent or balanced vendor modes, configurable TGP or Dynamic Boost turned down). Unlock GPU shows exactly what is holding the card back, raises the vendor mode and configurable TGP up to the card's own ceiling on supported laptops (Tongfang/Uniwill first), and tunes clocks within the driver's range. It never goes beyond the limit stored in the vBIOS.
+**Unlock GPU** is a free Windows app that **unlocks the untapped potential of your laptop's NVIDIA GPU**. Many laptops ship running the GPU well below its rated maximum (silent or balanced vendor modes, configurable TGP or Dynamic Boost turned down). Unlock GPU shows exactly what is holding the card back, sets the GPU power in watts up to the card's own ceiling on supported laptops (Tongfang/Uniwill first), and tunes clocks within the driver's range. It never goes beyond the limit stored in the vBIOS.
 
 - **Live monitor** of power (now and average), core, SM and memory clocks, VRAM use, P-state, temperature and utilisation, with every clock-limit reason shown as a readable tag ("power limited", "thermal", "power brake").
+- **GPU power in watts** (Tongfang/Uniwill): pick a target from the base TGP to the ceiling the card reports. The app sets the laptop firmware, checks every value and puts the previous ones back if something fails. Boards that have not been tested stay locked until you accept the risk.
+- **Measure real power**: loads the GPU for 15 seconds and shows the average, the peak and what held the card back.
 - **Core and memory offsets** within the range the driver reports, each one **read back from the hardware** and confirmed.
 - **Auto-tune**: raises the offset step by step, scores each step with a built-in D3D11 benchmark and a VRAM test, and always falls back to the last good value.
 - **Core clock limit** (an undervolt when combined with a positive offset) and **temperature protection** that pauses tuning and reapplies the profile once the GPU cools down.

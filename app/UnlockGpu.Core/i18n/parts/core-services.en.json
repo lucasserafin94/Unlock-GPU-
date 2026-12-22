@@ -19,7 +19,7 @@
   "svc.startup.error.delete": "Could not remove the startup task.",
   "svc.startup.error.invalidName": "This profile name cannot be used to start with Windows.",
   "svc.startup.error.noExe": "Could not determine the app's location.",
-  "svc.tunerBusy": "The auto-tuner is running: wait for it to finish or cancel it before changing settings.",
+  "svc.tunerBusy": "An auto-tune or a power measurement is running: wait for it to finish before changing settings.",
   "svc.vram.error.driver": "The driver refused to change the memory clock lock.",
   "svc.vram.error.invalidLevel": "This memory clock level cannot be locked.",
   "svc.vram.error.noLevels": "Could not read the GPU memory clock levels.",
