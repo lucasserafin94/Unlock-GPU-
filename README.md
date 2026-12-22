@@ -57,10 +57,14 @@ O controle de modo e TGP começa pelos notebooks **Tongfang/Uniwill** (PCSpecial
 
 ## Download
 
-Este código é a edição sem o kit de vBIOS (branch `unlock-gpu-sem-kit`). As [releases](https://github.com/lucasserafin94/Unlock-GPU-/releases) até a v4.3.2 saem do branch `main`, que inclui o kit. Enquanto esta edição não tiver uma release própria, [compile o código](#compilar). Cada release traz:
+**[Baixar o Unlock GPU 4.5.0 (sem kit)](https://github.com/lucasserafin94/Unlock-GPU-/releases/tag/semkit-v4.5.0)**
+
+Esta é a edição sem o kit de vBIOS (branch `unlock-gpu-sem-kit`), e as releases dela têm a tag `semkit-v*`. As releases `v*` saem do branch `main`, que inclui o kit. Cada release desta edição traz:
 
 - **Instalador** (`UnlockGPU-SemKit-Setup-*.exe`): instala em *Program Files*, cria atalhos e desinstalador.
-- **Portable** (zip): extraia onde quiser e rode o `UnlockGPU.exe`.
+- **Portable** (`UnlockGPU-SemKit-*-portable-win-x64.zip`): extraia onde quiser e rode o `UnlockGPU.exe`.
+
+Os arquivos ainda não têm assinatura digital, então o Windows SmartScreen pode avisar ao abrir. Confira o SHA-256 que está nas notas da release.
 
 O app pede administrador ao abrir (a NVIDIA exige para aplicar ajustes). Os dados ficam em `%LOCALAPPDATA%\UnlockGPU-SemKit`, as gravações de sessão em `Documentos\UnlockGPU\sessions` — nada é gravado na pasta do programa.
 
@@ -209,6 +213,6 @@ Precisa do [.NET 10 SDK](https://dotnet.microsoft.com/download). O projeto não 
 
 It only uses public interfaces (NVIDIA NVML, Direct3D 11, the vendor's documented WMI). It does not modify the vBIOS, does not write hidden driver registry values and never goes beyond the limits the card reports.
 
-**Download**: this is the edition without the vBIOS kit (branch `unlock-gpu-sem-kit`). [Releases](https://github.com/lucasserafin94/Unlock-GPU-/releases) up to v4.3.2 are built from `main`, which includes the kit; until this edition has its own release, build it from source.
+**[Download Unlock GPU 4.5.0 (no kit)](https://github.com/lucasserafin94/Unlock-GPU-/releases/tag/semkit-v4.5.0)**: installer or portable zip. This is the edition without the vBIOS kit (branch `unlock-gpu-sem-kit`, tags `semkit-v*`); `v*` releases are built from `main`, which includes the kit. The files are not code-signed yet, so Windows SmartScreen may warn you; check the SHA-256 in the release notes.
 
 Use at your own risk: overclocking can cause instability.

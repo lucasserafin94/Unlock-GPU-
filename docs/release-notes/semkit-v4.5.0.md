@@ -1,5 +1,7 @@
 Primeira versão da edição **sem o kit de vBIOS**. Ela usa só interfaces públicas e instala ao lado da edição com o kit, com pasta, dados e atualizações próprios. Para trazer seus perfis, exporte um backup na outra edição e importe aqui (aba Perfis).
 
+> **Versão de teste.** Passa nos 142 testes automáticos com uma placa simulada. Ainda não foram testados numa placa real: a potência em watts, a medição de potência, o limite do clock do núcleo, a pausa por temperatura, o instalador e a atualização automática. Comece com valores moderados.
+
 ## Novidades
 
 - **Potência da GPU em watts** (OEM, notebooks Tongfang/Uniwill). Escolha de quanto a placa pode puxar, da base até o teto que ela informa. O app configura o TGP configurável e o Dynamic Boost para isso. Pode ser salvo em perfil e aplicado ao iniciar.
@@ -26,6 +28,8 @@ Windows 10 ou 11 de 64 bits, GPU NVIDIA com driver recente e permissão de admin
 ---
 
 First release of the edition **without the vBIOS kit**. It uses public interfaces only and installs next to the edition with the kit, with its own folder, data and updates. To bring your profiles, export a backup in the other edition and import it here (Profiles tab).
+
+> **Test release.** It passes all 142 automated tests against a simulated card. Not yet tested on a real card: power in watts, power measurement, core clock limit, temperature pause, the installer and automatic updates. Start with moderate values.
 
 ## What's new
 
